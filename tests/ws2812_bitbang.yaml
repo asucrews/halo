@@ -1,0 +1,42 @@
+# Compile with: esphome compile tests/ws2812_bitbang.yaml
+# Minimal ESP32-S3 fixture: no Wi-Fi, secrets, display, or remote packages.
+esphome:
+  name: ws2812-bitbang-test
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+external_components:
+  - source:
+      type: local
+      path: ../components
+    components: [ws2812_bitbang]
+
+logger:
+
+light:
+  - platform: ws2812_bitbang
+    id: test_strip
+    name: Test strip
+    pin: GPIO47
+    num_leds: 8
+    rgb_order: GRB
+    max_refresh_rate: 16ms
+    effects:
+      - addressable_rainbow:
+      - addressable_lambda:
+          name: Pixel and effect access
+          lambda: |-
+            it[0] = Color(20, 40, 60);
+            it[1] = it[0].get();
+            it[0].set_effect_data(7);
+            it[1].set_effect_data(it[0].get_effect_data());
+            it.range(2, 4).set(Color(10, 20, 30));
+  - platform: partition
+    name: Test partition
+    segments:
+      - id: test_strip
+        from: 0
+        to: 3

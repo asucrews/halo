@@ -5,6 +5,7 @@
 #include "esphome/components/light/addressable_light.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/version.h"
 
 #include <driver/gpio.h>
 
@@ -41,6 +42,8 @@ class WS2812BitbangLightOutput final : public light::AddressableLight {
   void set_max_refresh_rate(uint32_t interval_us) { this->max_refresh_rate_ = interval_us; }
 
   void clear_effect_data() override {
+    if (this->effect_data_ == nullptr)
+      return;
     for (int i = 0; i < this->size(); i++)
       this->effect_data_[i] = 0;
   }
@@ -48,7 +51,12 @@ class WS2812BitbangLightOutput final : public light::AddressableLight {
   void dump_config() override;
 
  protected:
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 11, 0)
+  light::CorrectedBufferColorAccessor internal_accessor_{nullptr, nullptr, {1, 0, 2}, &this->correction_};
+#else
   light::ESPColorView get_view_internal(int32_t index) const override;
+#endif
+  void get_rgb_offsets_(uint8_t &r, uint8_t &g, uint8_t &b) const;
   size_t get_buffer_size_() const { return this->num_leds_ * 3; }
   void show_();
 
