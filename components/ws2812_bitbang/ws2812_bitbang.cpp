@@ -76,6 +76,16 @@ void WS2812BitbangLightOutput::setup() {
   }
   memset(this->effect_data_, 0, this->num_leds_);
 
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 11, 0)
+  uint8_t r, g, b;
+  this->get_rgb_offsets_(r, g, b);
+  this->internal_accessor_.color_data = this->buf_;
+  this->internal_accessor_.effect_data = this->effect_data_;
+  this->internal_accessor_.channel_colors = {r, g, b};
+  // Keep the base class's null accessor until both buffers are ready.
+  this->accessor_ = &this->internal_accessor_;
+#endif
+
   gpio_config_t cfg = {};
   cfg.pin_bit_mask = 1ULL << this->pin_;
   cfg.mode = GPIO_MODE_OUTPUT;
@@ -135,6 +145,8 @@ void IRAM_ATTR HOT WS2812BitbangLightOutput::show_() {
 }
 
 void WS2812BitbangLightOutput::write_state(light::LightState *state) {
+  if (this->is_failed())
+    return;
   uint32_t now = micros();
   auto rate = this->max_refresh_rate_.value_or(0);
   if (rate != 0 && (now - this->last_refresh_) < rate) {
@@ -147,8 +159,10 @@ void WS2812BitbangLightOutput::write_state(light::LightState *state) {
   this->status_clear_warning();
 }
 
-light::ESPColorView WS2812BitbangLightOutput::get_view_internal(int32_t index) const {
-  int32_t r = 0, g = 1, b = 2;
+void WS2812BitbangLightOutput::get_rgb_offsets_(uint8_t &r, uint8_t &g, uint8_t &b) const {
+  r = 0;
+  g = 1;
+  b = 2;
   switch (this->rgb_order_) {
     case ORDER_RGB:
       r = 0;
@@ -181,9 +195,20 @@ light::ESPColorView WS2812BitbangLightOutput::get_view_internal(int32_t index) c
       b = 0;
       break;
   }
+}
+
+#if ESPHOME_VERSION_CODE < VERSION_CODE(2026, 11, 0)
+light::ESPColorView WS2812BitbangLightOutput::get_view_internal(int32_t index) const {
+  // Older ESPColorView implementations require non-null RGB pointers.
+  static uint8_t scratch[3];
+  if (this->buf_ == nullptr || this->effect_data_ == nullptr)
+    return {&scratch[0], &scratch[1], &scratch[2], nullptr, nullptr, &this->correction_};
+  uint8_t r, g, b;
+  this->get_rgb_offsets_(r, g, b);
   return {this->buf_ + (index * 3) + r, this->buf_ + (index * 3) + g, this->buf_ + (index * 3) + b, nullptr,
           &this->effect_data_[index], &this->correction_};
 }
+#endif
 
 void WS2812BitbangLightOutput::dump_config() {
   ESP_LOGCONFIG(TAG,
