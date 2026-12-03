@@ -277,9 +277,9 @@ interval:
           vs[9] = safe(id(pm_2_5).state);
           vs[10] = safe(id(pm_4_0).state);
           vs[11] = safe(id(pm_10_0).state);
-          vs[12] = safe(id(sen55_temperature).state);
+          vs[12] = safe(id(room_temperature).state);
           vs[13] = safe(id(sen55_voc).state);
-          vs[14] = safe(id(sen55_humidity).state);
+          vs[14] = safe(id(room_humidity).state);
           vs[15] = safe(id(sen55_nox).state);
           id(aqi_history_timestamps)[head] = sample_ts;
           id(aqi_history_head) = (head + 1) % BUF_SIZE;

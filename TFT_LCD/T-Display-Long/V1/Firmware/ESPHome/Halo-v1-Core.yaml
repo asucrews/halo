@@ -1,7 +1,7 @@
 #Define Project
 substitutions:
   name: halo
-  version: "26.12.3.1"
+  version: "26.12.3.2"
   device_description: ${name} - v${version}.
   # Display status colours (0xRRGGBB) shared by the sensor label lambdas.
   c_good: "0x00FF00"
@@ -228,7 +228,38 @@ api:
             id: scd40
     - service: sen55_clean
       then:
-        - sen5x.start_fan_autoclean: sen55    
+        - sen5x.start_fan_autoclean: sen55
+    # Set the offsets from a trusted room reading. Temperature is in the
+    # "Display Temperature Unit" (°F by default); humidity in %.
+    - service: calibrate_temperature
+      variables:
+        actual: float
+      then:
+        - lambda: |-
+            auto unit = id(display_temperature_unit).current_option();
+            float c = actual;
+            if (unit == "Fahrenheit") c = (actual - 32.0f) * 5.0f / 9.0f;
+            else if (unit == "Kelvin") c = actual - 273.15f;
+            float cur = id(room_temperature).state;
+            if (std::isnan(cur)) return;
+            float raw = cur + id(room_temperature_offset).state;
+            auto call = id(room_temperature_offset).make_call();
+            call.set_value(roundf((raw - c) * 10.0f) / 10.0f);
+            call.perform();
+        - component.update: room_temperature
+        - component.update: room_humidity
+    - service: calibrate_humidity
+      variables:
+        actual: float
+      then:
+        - lambda: |-
+            float cur = id(room_humidity).state;
+            if (std::isnan(cur)) return;
+            float base = cur + id(room_humidity_offset).state;
+            auto call = id(room_humidity_offset).make_call();
+            call.set_value(roundf((base - actual) * 10.0f) / 10.0f);
+            call.perform();
+        - component.update: room_humidity    
 
 i2c:
   - sda: 9
@@ -381,7 +412,7 @@ script:
             return time_buf;
 
   # ---- On-screen offset editor (item: hold a row to adjust its offset) ----
-  # target: 1 = SEN55 temperature, 2 = SEN55 humidity, 3 = MiCS NO2,
+  # target: 1 = room temperature, 2 = room humidity, 3 = MiCS NO2,
   #         4 = MiCS CO, 5 = MiCS ethanol
   - id: offset_editor_open
     parameters:
@@ -410,11 +441,11 @@ script:
                   lambda: 'return up;'
                 then:
                   - number.increment:
-                      id: sen55_temperature_offset
+                      id: room_temperature_offset
                       cycle: false
                 else:
                   - number.decrement:
-                      id: sen55_temperature_offset
+                      id: room_temperature_offset
                       cycle: false
       - if:
           condition:
@@ -425,11 +456,11 @@ script:
                   lambda: 'return up;'
                 then:
                   - number.increment:
-                      id: sen55_humidity_offset
+                      id: room_humidity_offset
                       cycle: false
                 else:
                   - number.decrement:
-                      id: sen55_humidity_offset
+                      id: room_humidity_offset
                       cycle: false
       - if:
           condition:
@@ -498,10 +529,10 @@ script:
             switch (id(offset_editor_target)) {
               case 1:
                 // Stored in °C; the sensor reading is lowered by this amount.
-                snprintf(buffer, sizeof(buffer), "%.1f\u00B0C", id(sen55_temperature_offset).state);
+                snprintf(buffer, sizeof(buffer), "%.1f\u00B0C", id(room_temperature_offset).state);
                 break;
               case 2:
-                snprintf(buffer, sizeof(buffer), "%.1f%%", id(sen55_humidity_offset).state);
+                snprintf(buffer, sizeof(buffer), "%.1f%%", id(room_humidity_offset).state);
                 break;
               case 3:
                 snprintf(buffer, sizeof(buffer), "%.2f", id(mics4514_no2_offset).state);
@@ -544,31 +575,41 @@ script:
 
 number:
   - platform: template
-    name: SEN55 Temperature Offset
-    id: sen55_temperature_offset
+    # Self-heating correction subtracted from the averaged SEN55 + BME280
+    # temperature. Set it with the calibrate_temperature action (HA) or by
+    # holding the TEMP row.
+    name: Temperature Offset
+    id: room_temperature_offset
     restore_value: true
-    initial_value: 6.0
-    min_value: -70.0
-    max_value: 70.0
+    initial_value: 2.3
+    min_value: -20.0
+    max_value: 20.0
     entity_category: "CONFIG"
     unit_of_measurement: "°C"
     optimistic: true
     update_interval: never
     step: 0.1
     mode: box
+    on_value:
+      - component.update: room_temperature
+      - component.update: room_humidity
   - platform: template
-    name: SEN55 Humidity Offset
-    id: sen55_humidity_offset
+    # Fine trim (percentage points) after the dew-point correction.
+    name: Humidity Offset
+    id: room_humidity_offset
     restore_value: true
     initial_value: 0
-    min_value: -70.0
-    max_value: 70.0
+    min_value: -30.0
+    max_value: 30.0
     entity_category: "CONFIG"
     unit_of_measurement: "%"
     optimistic: true
     update_interval: never
     step: 0.1
     mode: box
+    on_value:
+      - component.update: room_temperature
+      - component.update: room_humidity
   - platform: template
     name: MICS4514 NO2 Offset
     id: mics4514_no2_offset
@@ -804,12 +845,111 @@ sensor:
     i2c_id: lily_i2c
     address: 0x75
 
+  # Room temperature / humidity from both on-board sensors.
+  # The SEN55 and BME280 sit inside the case and read a few degrees above the
+  # room (ESP32, display and ring heat). Their temperatures are averaged and
+  # "Temperature Offset" is subtracted. Humidity is corrected physically: the
+  # water vapour each sensor measures is converted to relative humidity at the
+  # corrected room temperature (Magnus formula), then "Humidity Offset" is
+  # applied. Calibrate against a trusted room sensor with the
+  # calibrate_temperature / calibrate_humidity actions.
+  - platform: template
+    name: "Temperature"
+    id: room_temperature
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      float sum = 0; int n = 0;
+      for (float t : {id(sen55_temperature).state, id(bme280_temperature).state})
+        if (!std::isnan(t)) { sum += t; n++; }
+      if (n == 0) return NAN;
+      return sum / n - id(room_temperature_offset).state;
+    on_value:
+      then:
+        - if:
+            condition:
+              lambda: "return id(temp_unit_changed);"
+            then:
+              - lvgl.label.update:
+                  id: temperature_units
+                  text: !lambda |-
+                    auto unit = id(display_temperature_unit).current_option();
+                    if (unit == "Fahrenheit")
+                      return "°F";
+                    else if (unit == "Kelvin")
+                      return "K";
+                    return "°C";
+              - globals.set:
+                  id: temp_unit_changed
+                  value: "false"
+        - lvgl.label.update:
+            id: temperature_value
+            text: !lambda |-
+              static char buffer[10];
+              auto unit = id(display_temperature_unit).current_option();
+              if (unit == "Fahrenheit")
+                snprintf(buffer, sizeof(buffer), "%.01f", (x * 9.0 / 5.0) + 32.0);
+              else if (unit == "Kelvin")
+                snprintf(buffer, sizeof(buffer), "%.01f", x + 273.15);
+              else
+                snprintf(buffer, sizeof(buffer), "%.01f", x);
+              return buffer;
+            # °C: 18-24 comfortable, 16-27 slightly off, 10-30 moderately off, else extreme
+            text_color: !lambda |-
+              if (x >= 18 && x <= 24) return lv_color_hex(${c_good});
+              if (x >= 16 && x <= 27) return lv_color_hex(${c_fair});
+              if (x >= 10 && x <= 30) return lv_color_hex(${c_poor});
+              return lv_color_hex(${c_bad});
+  - platform: template
+    name: "Humidity"
+    id: room_humidity
+    unit_of_measurement: "%"
+    device_class: humidity
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      // Saturation vapour pressure (hPa), Magnus formula.
+      auto es = [](float t) { return 6.112f * expf(17.62f * t / (243.12f + t)); };
+      const float pairs[2][2] = {{id(sen55_temperature).state, id(sen55_humidity).state},
+                                 {id(bme280_temperature).state, id(bme280_humidity).state}};
+      float tsum = 0, esum = 0; int n = 0;
+      for (auto &p : pairs) {
+        if (std::isnan(p[0]) || std::isnan(p[1])) continue;
+        tsum += p[0];
+        esum += p[1] / 100.0f * es(p[0]);  // actual vapour pressure
+        n++;
+      }
+      if (n == 0) return NAN;
+      float room_t = tsum / n - id(room_temperature_offset).state;
+      float rh = 100.0f * (esum / n) / es(room_t) - id(room_humidity_offset).state;
+      return std::clamp(rh, 0.0f, 100.0f);
+    on_value:
+      then:
+        - lvgl.label.update:
+            id: rh_value
+            text: !lambda |-
+              static char buffer[10];
+              snprintf(buffer, sizeof(buffer), "%d", (int)x);
+              return buffer;
+            # %: 30-50 optimal, 20-60 slightly off, 10-70 moderately off, else hazardous
+            text_color: !lambda |-
+              if (x >= 30 && x <= 50) return lv_color_hex(${c_good});
+              if (x >= 20 && x <= 60) return lv_color_hex(${c_fair});
+              if (x >= 10 && x <= 70) return lv_color_hex(${c_poor});
+              return lv_color_hex(${c_bad});
+
   - platform: bme280_i2c
     id: bme280
     i2c_id: lily_i2c
     temperature:
       name: "BME280 Temperature"
+      id: bme280_temperature
       oversampling: 2x
+      entity_category: "diagnostic"
     pressure:
       name: "BME280 Pressure"
       id: bme280pressure
@@ -823,6 +963,8 @@ sensor:
                 return buffer;
     humidity:
       name: "BME280 Humidity"
+      id: bme280_humidity
+      entity_category: "diagnostic"
 
   - platform: sen5x
     id: sen55
@@ -902,68 +1044,18 @@ sensor:
                 static char buffer[10];
                 snprintf(buffer, sizeof(buffer), "%.01f", x);
                 return buffer;
+    # Raw readings (heated by the board). The display and the main
+    # "Temperature" / "Humidity" entities use the corrected room values.
     temperature:
       name: "SEN55 Temperature"
       id: sen55_temperature
       accuracy_decimals: 1
-      filters:
-        - offset: !lambda return -1.0 * id(sen55_temperature_offset).state;
-      on_value:
-        then:
-          - if:
-              condition:
-                lambda: "return id(temp_unit_changed);"
-              then:
-                - lvgl.label.update:
-                    id: temperature_units
-                    text: !lambda |-
-                      auto unit = id(display_temperature_unit).current_option();
-                      if (unit == "Fahrenheit")
-                        return "°F";
-                      else if (unit == "Kelvin")
-                        return "K";
-                      return "°C";
-                - globals.set:
-                    id: temp_unit_changed
-                    value: "false"
-          - lvgl.label.update:
-              id: temperature_value
-              text: !lambda |-
-                static char buffer[10];
-                auto unit = id(display_temperature_unit).current_option();
-                if (unit == "Fahrenheit")
-                  snprintf(buffer, sizeof(buffer), "%.01f", (x * 9.0 / 5.0) + 32.0);
-                else if (unit == "Kelvin")
-                  snprintf(buffer, sizeof(buffer), "%.01f", x + 273.15);
-                else
-                  snprintf(buffer, sizeof(buffer), "%.01f", x);
-                return buffer;
-              # °C: 18-24 comfortable, 16-27 slightly off, 10-30 moderately off, else extreme
-              text_color: !lambda |-
-                if (x >= 18 && x <= 24) return lv_color_hex(${c_good});
-                if (x >= 16 && x <= 27) return lv_color_hex(${c_fair});
-                if (x >= 10 && x <= 30) return lv_color_hex(${c_poor});
-                return lv_color_hex(${c_bad});
+      entity_category: "diagnostic"
     humidity:
       name: "SEN55 Humidity"
       id: sen55_humidity
-      filters:
-        - lambda: return x - id(sen55_humidity_offset).state;
       accuracy_decimals: 0
-      on_value:
-        then:
-          - lvgl.label.update:
-              id: rh_value
-              text: !lambda |-
-                static char buffer[10];
-                snprintf(buffer, sizeof(buffer), "%d", (int)x);
-                return buffer;
-              # %: 30-50 optimal, 20-60 slightly off, 10-70 moderately off, else hazardous
-              text_color: !lambda |-
-                if (x >= 30 && x <= 50) return lv_color_hex(${c_good});
-                if (x >= 20 && x <= 60) return lv_color_hex(${c_fair});
-                if (x >= 10 && x <= 70) return lv_color_hex(${c_poor});
-                return lv_color_hex(${c_bad});
+      entity_category: "diagnostic"
     voc_index:
       name: "SEN55 VOC"
       id: sen55_voc
