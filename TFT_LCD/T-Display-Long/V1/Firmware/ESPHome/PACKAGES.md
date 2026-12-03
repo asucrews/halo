@@ -150,9 +150,12 @@ during the night. **Night Mode Active** shows the current state.
 
 ## LED ring air quality (`air_ring.yaml`)
 
-With **LED Ring: Air Quality Colour** on (default), the ring stays on in the
-current AQI colour. Pulse, Scan and Twinkle take the AQI colour; Rainbow and
-Color Wipe keep their own. Turn the switch off to control the ring yourself.
+With **LED Ring: Air Quality Colour** on (default), the ring shows the current
+AQI colour whenever it is on. It is switched on once after the startup rainbow
+(and when you turn the switch on); turning the **Halo** light off keeps it
+off, and turning it back on brings the AQI colour back. Pulse, Scan and
+Twinkle take the AQI colour; Rainbow and Color Wipe keep their own. Turn the
+switch off to choose the ring colour yourself.
 
 ## AQI history
 

@@ -1,10 +1,19 @@
 # LED ring shows air quality: the "Halo" ring glows the current AQI colour.
 #
-# With "LED Ring: Air Quality Colour" on, the ring is kept on and recoloured
-# as the AQI band changes. Pulse, Scan and Twinkle keep running and take the
-# AQI colour; Rainbow and Color Wipe use their own colours and are left alone.
-# Turn the switch off to choose the ring colour yourself (or turn it off).
-# The startup rainbow still runs first.
+# With "LED Ring: Air Quality Colour" on, the ring is recoloured as the AQI
+# band changes while it is on. Pulse, Scan and Twinkle keep running and take
+# the AQI colour; Rainbow and Color Wipe use their own colours and are left
+# alone. The ring is switched on with the AQI colour once after the startup
+# rainbow and when this switch is turned on; turning the "Halo" light off
+# keeps it off (turn it back on and it picks up the AQI colour again).
+# Turn the switch off to choose the ring colour yourself.
+
+globals:
+  # Set once the ring has been switched on after the startup rainbow.
+  - id: air_ring_started
+    type: bool
+    restore_value: no
+    initial_value: "false"
 
 switch:
   - platform: template
@@ -15,6 +24,7 @@ switch:
     optimistic: true
     entity_category: "config"
     on_turn_on:
+      - lambda: "id(air_ring_started) = false;"  # switch the ring on now
       - script.execute: air_ring_apply
 
 script:
@@ -25,7 +35,7 @@ script:
           // Let the startup rainbow finish (see the cycleCounter interval).
           if (id(cycleCounter) <= 30 && !id(ink_ha_connected).state && id(startup_light_blink).state) return;
           float aqi = id(computed_halo_aqi).state;
-          if (std::isnan(aqi)) return;
+          if (std::isnan(aqi)) return;  // (air_ring_started stays false until there is an AQI)
 
           // Saturated versions of the AQI tile colours (LEDs wash out pastels).
           float r, g, b;
@@ -44,6 +54,11 @@ script:
           bool same = std::fabs(cur.get_red() - r) < 0.02f &&
                       std::fabs(cur.get_green() - g) < 0.02f &&
                       std::fabs(cur.get_blue() - b) < 0.02f;
+          bool start = !id(air_ring_started);
+          id(air_ring_started) = true;
+          // Never override the user turning the ring off; only switch it on
+          // once (after the startup rainbow, or when this feature is enabled).
+          if (!on && !start) return;
           if (on && (same || own_colours)) return;
 
           auto call = ring->make_call();
@@ -53,6 +68,8 @@ script:
           call.perform();
 
 interval:
-  - interval: 10s
+  # Short interval so a ring turned back on takes the AQI colour quickly
+  # (cheap: it returns early when nothing needs to change).
+  - interval: 2s
     then:
       - script.execute: air_ring_apply
