@@ -10,6 +10,21 @@
 # Toggle with the "Touch Debug" switch (config). Remove this package from
 # Halo-v1.yaml once touch works.
 
+# The base logger level is WARN, which compiles out INFO and the boot config
+# dump (incl. the I2C bus scan). Raise it while debugging: DEBUG includes the
+# component config (re-sent when a log client connects); the chattiest tags
+# stay at INFO.
+logger:
+  level: DEBUG
+  logs:
+    sensor: INFO
+    text_sensor: INFO
+    binary_sensor: INFO
+    light: INFO
+    number: INFO
+    switch: INFO
+    select: INFO
+
 switch:
   - platform: template
     name: "Touch Debug"
