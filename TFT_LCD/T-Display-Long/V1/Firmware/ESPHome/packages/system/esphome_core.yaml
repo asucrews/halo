@@ -29,6 +29,10 @@ esp32:
     type: esp-idf
     advanced:
       loop_task_stack_size: 24576
+      # The T-Display-S3-Long's flash uses the Winbond driver (reported at boot).
+      # Linking only that vendor driver saves IRAM; other chips still work via
+      # the always-included generic driver.
+      flash_chip: winbond
     sdkconfig_options:
       # Prefer PSRAM for larger heap allocations (LVGL, TLS, HTTP).
       CONFIG_SPIRAM_USE_MALLOC: "y"
