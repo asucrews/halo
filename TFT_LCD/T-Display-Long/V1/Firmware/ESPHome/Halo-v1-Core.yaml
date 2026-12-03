@@ -362,7 +362,8 @@ script:
             return time_buf;
 
   # ---- On-screen offset editor (item: hold a row to adjust its offset) ----
-  # target: 1 = SEN55 temperature, 2 = SEN55 humidity, 3 = MiCS NO2
+  # target: 1 = SEN55 temperature, 2 = SEN55 humidity, 3 = MiCS NO2,
+  #         4 = MiCS CO, 5 = MiCS ethanol
   - id: offset_editor_open
     parameters:
       target: int
@@ -426,6 +427,36 @@ script:
                   - number.decrement:
                       id: mics4514_no2_offset
                       cycle: false
+      - if:
+          condition:
+            lambda: 'return id(offset_editor_target) == 4;'
+          then:
+            - if:
+                condition:
+                  lambda: 'return up;'
+                then:
+                  - number.increment:
+                      id: mics4514_co_offset
+                      cycle: false
+                else:
+                  - number.decrement:
+                      id: mics4514_co_offset
+                      cycle: false
+      - if:
+          condition:
+            lambda: 'return id(offset_editor_target) == 5;'
+          then:
+            - if:
+                condition:
+                  lambda: 'return up;'
+                then:
+                  - number.increment:
+                      id: mics4514_ethanol_offset
+                      cycle: false
+                else:
+                  - number.decrement:
+                      id: mics4514_ethanol_offset
+                      cycle: false
       - script.execute: offset_editor_refresh
 
   - id: offset_editor_refresh
@@ -437,6 +468,8 @@ script:
               case 1: return "TEMP OFFSET";
               case 2: return "RH OFFSET";
               case 3: return "NO2 OFFSET";
+              case 4: return "CO OFFSET";
+              case 5: return "ETHANOL OFFSET";
               default: return "OFFSET";
             }
       - lvgl.label.update:
@@ -453,6 +486,12 @@ script:
                 break;
               case 3:
                 snprintf(buffer, sizeof(buffer), "%.2f", id(mics4514_no2_offset).state);
+                break;
+              case 4:
+                snprintf(buffer, sizeof(buffer), "%.1f", id(mics4514_co_offset).state);
+                break;
+              case 5:
+                snprintf(buffer, sizeof(buffer), "%.2f", id(mics4514_ethanol_offset).state);
                 break;
               default:
                 buffer[0] = 0;
@@ -523,6 +562,32 @@ number:
     optimistic: true
     update_interval: never
     step: 0.01
+    mode: box
+  - platform: template
+    name: MICS4514 CO Offset
+    id: mics4514_co_offset
+    restore_value: true
+    initial_value: 0
+    min_value: -10.0
+    max_value: 10.0
+    entity_category: "CONFIG"
+    unit_of_measurement: "ppm"
+    optimistic: true
+    update_interval: never
+    step: 0.1
+    mode: box
+  - platform: template
+    name: MICS4514 Ethanol Offset
+    id: mics4514_ethanol_offset
+    restore_value: true
+    initial_value: 0
+    min_value: -5.0
+    max_value: 5.0
+    entity_category: "CONFIG"
+    unit_of_measurement: "ppm"
+    optimistic: true
+    update_interval: never
+    step: 0.05
     mode: box
 
 binary_sensor:
@@ -611,7 +676,9 @@ sensor:
       name: Nitrogen Dioxide
       id: "no2"
       filters:
-        - lambda: return x - id(mics4514_no2_offset).state;
+        # 0.164 ppm is what the conversion gives when the air matches the
+        # boot-time reference; subtract it so 0 = no change since boot.
+        - lambda: return x - 0.164f - id(mics4514_no2_offset).state;
         - clamp:
             min_value: 0
         - sliding_window_moving_average: &mics_avg
@@ -632,6 +699,10 @@ sensor:
       name: Carbon Monoxide
       id: "co"
       filters:
+        # 4.2 ppm = reading at the boot-time reference (see NO2 above).
+        - lambda: return x - 4.2f - id(mics4514_co_offset).state;
+        - clamp:
+            min_value: 0
         - sliding_window_moving_average: *mics_avg
       on_value:
         then:
@@ -680,6 +751,10 @@ sensor:
       name: Ethanol
       id: "ethanol"
       filters:
+        # 1.52 ppm = reading at the boot-time reference (see NO2 above).
+        - lambda: return x - 1.52f - id(mics4514_ethanol_offset).state;
+        - clamp:
+            min_value: 0
         - sliding_window_moving_average: *mics_avg
       on_value:
         then:
@@ -1075,8 +1150,8 @@ lvgl:
           x: 42
           y: -309
           text: "\uF1EB"
-      # Offset editor: hold the TEMP or RH row (AirQ page) or the NO2 row (Gases
-      # page). Tap outside the panel or press Done to close.
+      # Offset editor: hold the TEMP or RH row (AirQ page) or the CO, NO2 or
+      # C2H5OH row (Gases page). Tap outside the panel or press Done to close.
       - obj:
           id: offset_editor
           hidden: true
@@ -1602,6 +1677,22 @@ lvgl:
             x: -2
             y: -222
             text: "PPM"
+        - obj:
+            align: TOP_LEFT
+            x: 0
+            y: 66
+            width: 180
+            height: 60
+            bg_opa: TRANSP
+            border_width: 0
+            radius: 0
+            scrollable: false
+            on_short_click:
+              - script.execute: page_tap
+            on_long_press:
+              - script.execute:
+                  id: offset_editor_open
+                  target: 4
         - line:
             points:
               - 0, 126
@@ -1751,6 +1842,22 @@ lvgl:
             x: -2
             y: 18
             text: "PPM"
+        - obj:
+            align: TOP_LEFT
+            x: 0
+            y: 306
+            width: 180
+            height: 60
+            bg_opa: TRANSP
+            border_width: 0
+            radius: 0
+            scrollable: false
+            on_short_click:
+              - script.execute: page_tap
+            on_long_press:
+              - script.execute:
+                  id: offset_editor_open
+                  target: 5
         - line:
             points:
               - 0, 366

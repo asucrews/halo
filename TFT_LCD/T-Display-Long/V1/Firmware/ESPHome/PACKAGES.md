@@ -99,9 +99,17 @@ stay at the top of every page.
 - **Page Rotation: AirQ / Gases / Weather Page** take a page out of both
   rotation and tapping.
 
-**Hold to adjust offsets:** hold the TEMP or RH row (AirQ page) or the NO2 row
-(Gases page) to open an editor with − / + buttons. Tap outside the panel or
-press Done to close. These are the same offsets as the HA number entities.
+**Hold to adjust offsets:** hold the TEMP or RH row (AirQ page) or the CO, NO2
+or C2H5OH row (Gases page) to open an editor with − / + buttons. Tap outside
+the panel or press Done to close. These are the same offsets as the HA number
+entities.
+
+**MiCS-4514 readings are relative to boot.** The sensor's clean-air reference
+is its first reading after warm-up. At that reference the conversion gives
+CO 4.2 ppm, NO2 0.164 ppm and ethanol 1.52 ppm; those are subtracted, so 0
+means "no change since boot" and values rise only when the sensor reacts.
+H2, methane and ammonia already read 0 there. The CO / NO2 / Ethanol offsets
+fine-tune on top. Restart the device in clean air to reset the reference.
 
 ### Weather
 
