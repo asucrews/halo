@@ -1,16 +1,21 @@
 # Weather page from a Home Assistant weather entity.
 #
-# Adds an LVGL weather_page (condition, temperature, humidity, wind) that the
-# page_rotation package rotates to, and a "Page Rotation: Weather Page" switch.
-# Include it AFTER Halo-v1-Core.yaml so the AirQ page stays first.
+# Shows the current condition (icon + text), temperature, feels-like,
+# humidity, wind, the next sunrise/sunset (HA sun.sun) and a 4-day forecast.
+# Adds a "Page Rotation: Weather Page" switch. Include it AFTER
+# Halo-v1-Core.yaml so the AirQ page stays first.
 #
 # Set your entity in the device YAML, e.g.:
 #   substitutions:
 #     weather_entity_id: weather.forecast_home
 # (weather.forecast_home is the default entity created by HA's Met.no setup.)
 #
-# The HA sensors here are internal: they only feed the display and are not
-# re-published back to Home Assistant.
+# The forecast is fetched with the weather.get_forecasts action every 30 min,
+# so the device needs "Allow the device to perform Home Assistant actions"
+# (Settings > Devices & services > ESPHome > device > Configure), which the
+# AQI history package already requires.
+#
+# The HA sensors here are internal: they only feed the display.
 
 substitutions:
   weather_entity_id: "weather.forecast_home"
@@ -20,6 +25,49 @@ globals:
     type: bool
     restore_value: yes
     initial_value: "true"
+  # Daily forecast, up to 4 days (filled by weather_fetch_forecast).
+  - id: wx_fc_epoch
+    type: std::vector<uint32_t>
+  - id: wx_fc_cond
+    type: std::vector<std::string>
+  - id: wx_fc_hi
+    type: std::vector<float>
+  - id: wx_fc_lo
+    type: std::vector<float>
+  - id: wx_fc_last_fetch
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+
+font:
+  # Subset of Material Design Icons (see fonts/README.md).
+  - file: "fonts/mdi-weather.ttf"
+    id: wx_icons_64
+    size: 64
+    bpp: 4
+    glyphs: &wx_glyphs
+      - "\U000F0590"  # cloudy
+      - "\U000F0591"  # fog
+      - "\U000F0592"  # hail
+      - "\U000F0593"  # lightning
+      - "\U000F0594"  # night (clear-night)
+      - "\U000F0595"  # partly cloudy
+      - "\U000F0596"  # pouring
+      - "\U000F0597"  # rainy
+      - "\U000F0598"  # snowy
+      - "\U000F0599"  # sunny
+      - "\U000F059B"  # sunset-down
+      - "\U000F059C"  # sunset-up
+      - "\U000F059D"  # windy
+      - "\U000F059E"  # windy-variant
+      - "\U000F067E"  # lightning-rainy
+      - "\U000F067F"  # snowy-rainy
+      - "\U000F05D6"  # alert-circle-outline (exceptional / unknown)
+  - file: "fonts/mdi-weather.ttf"
+    id: wx_icons_28
+    size: 28
+    bpp: 4
+    glyphs: *wx_glyphs
 
 sensor:
   - platform: homeassistant
@@ -38,9 +86,10 @@ sensor:
       - lvgl.label.update:
           id: weather_humidity_value
           text: !lambda |-
-            static char buffer[12];
-            snprintf(buffer, sizeof(buffer), "%d%%", (int) x);
+            static char buffer[24];
+            snprintf(buffer, sizeof(buffer), "Humidity %d%%", (int) x);
             return buffer;
+      - script.execute: weather_update_temperature
   - platform: homeassistant
     id: ha_weather_wind_speed
     entity_id: ${weather_entity_id}
@@ -62,7 +111,7 @@ text_sensor:
               {"clear-night", "Clear"},         {"cloudy", "Cloudy"},
               {"exceptional", "Exceptional"},   {"fog", "Fog"},
               {"hail", "Hail"},                 {"lightning", "Lightning"},
-              {"lightning-rainy", "Storms"},    {"partlycloudy", "Partly\nCloudy"},
+              {"lightning-rainy", "Storms"},    {"partlycloudy", "Partly cloudy"},
               {"pouring", "Pouring"},           {"rainy", "Rain"},
               {"snowy", "Snow"},                {"snowy-rainy", "Sleet"},
               {"sunny", "Sunny"},               {"windy", "Windy"},
@@ -72,6 +121,21 @@ text_sensor:
               if (x == n.key) return n.label;
             if (x.empty() || x == "unavailable" || x == "unknown") return "--";
             return x;
+      - lvgl.label.update:
+          id: weather_icon
+          text: !lambda |-
+            static const struct { const char *key; const char *icon; } icons[] = {
+              {"clear-night", "\U000F0594"},     {"cloudy", "\U000F0590"},
+              {"fog", "\U000F0591"},             {"hail", "\U000F0592"},
+              {"lightning", "\U000F0593"},       {"lightning-rainy", "\U000F067E"},
+              {"partlycloudy", "\U000F0595"},    {"pouring", "\U000F0596"},
+              {"rainy", "\U000F0597"},           {"snowy", "\U000F0598"},
+              {"snowy-rainy", "\U000F067F"},     {"sunny", "\U000F0599"},
+              {"windy", "\U000F059D"},           {"windy-variant", "\U000F059E"},
+            };
+            for (const auto &i : icons)
+              if (x == i.key) return i.icon;
+            return "\U000F05D6";
   - platform: homeassistant
     id: ha_weather_temperature_unit
     entity_id: ${weather_entity_id}
@@ -79,6 +143,7 @@ text_sensor:
     internal: true
     on_value:
       - script.execute: weather_update_temperature
+      - script.execute: weather_draw_forecast
   - platform: homeassistant
     id: ha_weather_wind_speed_unit
     entity_id: ${weather_entity_id}
@@ -86,6 +151,20 @@ text_sensor:
     internal: true
     on_value:
       - script.execute: weather_update_wind
+  - platform: homeassistant
+    id: ha_sun_next_rising
+    entity_id: sun.sun
+    attribute: next_rising
+    internal: true
+    on_value:
+      - script.execute: weather_update_sun
+  - platform: homeassistant
+    id: ha_sun_next_setting
+    entity_id: sun.sun
+    attribute: next_setting
+    internal: true
+    on_value:
+      - script.execute: weather_update_sun
 
 interval:
   - interval: 1s
@@ -93,50 +172,245 @@ interval:
       - lambda: |-
           // Keep the page's rotation skip flag in sync with the restored switch.
           id(weather_page)->skip = !id(page_rotation_weather_enabled);
-      # Redraw the temperature when "Display Temperature Unit" changes.
+      # Redraw temperatures when "Display Temperature Unit" changes, and times
+      # when "24h Clock Format" changes.
       - if:
           condition:
             lambda: |-
               static std::string last_unit;
+              static int last_24h = -1;
               auto unit = id(display_temperature_unit).current_option();
-              if (unit == last_unit) return false;
+              int is_24h = id(time_format).state ? 1 : 0;
+              if (unit == last_unit && is_24h == last_24h) return false;
               last_unit = unit;
+              last_24h = is_24h;
               return true;
           then:
             - script.execute: weather_update_temperature
+            - script.execute: weather_draw_forecast
+            - script.execute: weather_update_sun
+  # Forecast: fetch when missing (retry every minute), then every 30 minutes.
+  - interval: 60s
+    then:
+      - if:
+          condition:
+            and:
+              - api.connected:
+              - lambda: |-
+                  if (id(wx_fc_epoch).empty()) return true;
+                  return millis() - id(wx_fc_last_fetch) >= 30UL * 60UL * 1000UL;
+          then:
+            - script.execute: weather_fetch_forecast
 
 script:
   # Shown in the same unit as the AirQ page ("Display Temperature Unit"),
   # converting from whatever unit the HA weather entity reports.
   - id: weather_update_temperature
     then:
-      - lvgl.label.update:
-          id: weather_temperature_value
-          text: !lambda |-
-            float t = id(ha_weather_temperature).state;
-            if (std::isnan(t)) return "--";
-            float c = t;
-            if (id(ha_weather_temperature_unit).state.find('F') != std::string::npos)
-              c = (t - 32.0f) * 5.0f / 9.0f;
+      - lambda: |-
+          auto to_c = [](float t) {
+            return id(ha_weather_temperature_unit).state.find('F') != std::string::npos
+                       ? (t - 32.0f) * 5.0f / 9.0f : t;
+          };
+          auto fmt = [](char *buf, size_t n, float c, const char *prefix) {
             auto unit = id(display_temperature_unit).current_option();
-            static char buffer[16];
-            if (unit == "Fahrenheit")
-              snprintf(buffer, sizeof(buffer), "%.0f°F", c * 9.0f / 5.0f + 32.0f);
-            else if (unit == "Kelvin")
-              snprintf(buffer, sizeof(buffer), "%.0fK", c + 273.15f);
-            else
-              snprintf(buffer, sizeof(buffer), "%.0f°C", c);
-            return buffer;
+            if (unit == "Fahrenheit") snprintf(buf, n, "%s%.0f°F", prefix, c * 9.0f / 5.0f + 32.0f);
+            else if (unit == "Kelvin") snprintf(buf, n, "%s%.0fK", prefix, c + 273.15f);
+            else snprintf(buf, n, "%s%.0f°C", prefix, c);
+          };
+          float t = id(ha_weather_temperature).state;
+          char buf[32];
+          if (std::isnan(t)) {
+            lv_label_set_text(id(weather_temperature_value), "--");
+            lv_label_set_text(id(weather_feels_value), "");
+            return;
+          }
+          float c = to_c(t);
+          fmt(buf, sizeof(buf), c, "");
+          lv_label_set_text(id(weather_temperature_value), buf);
+
+          // Feels like (NWS): heat index when hot, wind chill when cold.
+          float f = c * 9.0f / 5.0f + 32.0f;
+          float rh = id(ha_weather_humidity).state;
+          float wind = id(ha_weather_wind_speed).state;
+          std::string wu = id(ha_weather_wind_speed_unit).state;
+          float mph = NAN;
+          if (!std::isnan(wind)) {
+            if (wu == "mph") mph = wind;
+            else if (wu == "m/s") mph = wind * 2.23694f;
+            else if (wu == "kn") mph = wind * 1.15078f;
+            else mph = wind * 0.621371f;  // km/h
+          }
+          float feels_f = f;
+          if (f >= 80.0f && !std::isnan(rh)) {
+            feels_f = -42.379f + 2.04901523f * f + 10.14333127f * rh - 0.22475541f * f * rh -
+                      0.00683783f * f * f - 0.05481717f * rh * rh + 0.00122874f * f * f * rh +
+                      0.00085282f * f * rh * rh - 0.00000199f * f * f * rh * rh;
+          } else if (f <= 50.0f && !std::isnan(mph) && mph > 3.0f) {
+            float v = powf(mph, 0.16f);
+            feels_f = 35.74f + 0.6215f * f - 35.75f * v + 0.4275f * f * v;
+          }
+          fmt(buf, sizeof(buf), (feels_f - 32.0f) * 5.0f / 9.0f, "Feels like ");
+          lv_label_set_text(id(weather_feels_value), buf);
   - id: weather_update_wind
     then:
       - lvgl.label.update:
           id: weather_wind_value
           text: !lambda |-
             float w = id(ha_weather_wind_speed).state;
-            if (std::isnan(w)) return "--";
-            static char buffer[20];
-            snprintf(buffer, sizeof(buffer), "%.0f %s", w, id(ha_weather_wind_speed_unit).state.c_str());
+            if (std::isnan(w)) return "Wind --";
+            static char buffer[28];
+            snprintf(buffer, sizeof(buffer), "Wind %.0f %s", w, id(ha_weather_wind_speed_unit).state.c_str());
             return buffer;
+      - script.execute: weather_update_temperature
+
+  # sun.sun next_rising / next_setting are ISO-8601 UTC timestamps.
+  - id: weather_update_sun
+    then:
+      - lambda: |-
+          auto parse_iso = [](const std::string &s) -> int64_t {
+            int Y, M, D, h, m, sec;
+            if (sscanf(s.c_str(), "%d-%d-%dT%d:%d:%d", &Y, &M, &D, &h, &m, &sec) != 6) return -1;
+            // days_from_civil (Howard Hinnant)
+            Y -= M <= 2;
+            int era = (Y >= 0 ? Y : Y - 399) / 400;
+            unsigned yoe = (unsigned) (Y - era * 400);
+            unsigned doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1;
+            unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+            int64_t days = (int64_t) era * 146097 + (int64_t) doe - 719468;
+            int64_t t = days * 86400 + h * 3600 + m * 60 + sec;
+            // Offset suffix: Z or +HH:MM / -HH:MM after the seconds.
+            size_t p = s.find_first_of("+-Z", 19);
+            if (p != std::string::npos && s[p] != 'Z') {
+              int oh = 0, om = 0;
+              sscanf(s.c_str() + p + 1, "%d:%d", &oh, &om);
+              int off = oh * 3600 + om * 60;
+              t -= s[p] == '+' ? off : -off;
+            }
+            return t;
+          };
+          auto fmt = [](int64_t t, char *buf, size_t n) {
+            if (t < 0) { snprintf(buf, n, "--"); return; }
+            time_t tt = (time_t) t;
+            struct tm lt;
+            localtime_r(&tt, &lt);  // ESPHome's time component sets TZ
+            if (id(time_format).state) {
+              snprintf(buf, n, "%02d:%02d", lt.tm_hour, lt.tm_min);
+            } else {
+              int h12 = lt.tm_hour % 12;
+              snprintf(buf, n, "%d:%02d%s", h12 == 0 ? 12 : h12, lt.tm_min, lt.tm_hour >= 12 ? "PM" : "AM");
+            }
+          };
+          char buf[16];
+          fmt(parse_iso(id(ha_sun_next_rising).state), buf, sizeof(buf));
+          lv_label_set_text(id(weather_sunrise_value), buf);
+          fmt(parse_iso(id(ha_sun_next_setting).state), buf, sizeof(buf));
+          lv_label_set_text(id(weather_sunset_value), buf);
+
+  - id: weather_fetch_forecast
+    mode: single
+    then:
+      - lambda: "id(wx_fc_last_fetch) = millis();"
+      - homeassistant.action:
+          action: weather.get_forecasts
+          data:
+            entity_id: ${weather_entity_id}
+            type: daily
+          capture_response: true
+          on_success:
+            - lambda: |-
+                auto parse_iso = [](const char *s) -> int64_t {
+                  if (s == nullptr) return -1;
+                  std::string str(s);
+                  int Y, M, D, h = 0, m = 0, sec = 0;
+                  if (sscanf(s, "%d-%d-%dT%d:%d:%d", &Y, &M, &D, &h, &m, &sec) < 3) return -1;
+                  Y -= M <= 2;
+                  int era = (Y >= 0 ? Y : Y - 399) / 400;
+                  unsigned yoe = (unsigned) (Y - era * 400);
+                  unsigned doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1;
+                  unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+                  int64_t days = (int64_t) era * 146097 + (int64_t) doe - 719468;
+                  int64_t t = days * 86400 + h * 3600 + m * 60 + sec;
+                  size_t p = str.find_first_of("+-Z", 19);
+                  if (p != std::string::npos && str[p] != 'Z') {
+                    int oh = 0, om = 0;
+                    sscanf(s + p + 1, "%d:%d", &oh, &om);
+                    int off = oh * 3600 + om * 60;
+                    t -= str[p] == '+' ? off : -off;
+                  }
+                  return t;
+                };
+                JsonArrayConst arr = response["${weather_entity_id}"]["forecast"];
+                auto &ep = id(wx_fc_epoch);
+                auto &cond = id(wx_fc_cond);
+                auto &hi = id(wx_fc_hi);
+                auto &lo = id(wx_fc_lo);
+                ep.clear(); cond.clear(); hi.clear(); lo.clear();
+                for (JsonObjectConst day : arr) {
+                  if (ep.size() >= 4) break;
+                  int64_t t = parse_iso(day["datetime"].as<const char *>());
+                  if (t < 0) continue;
+                  ep.push_back((uint32_t) t);
+                  const char *c = day["condition"].as<const char *>();
+                  cond.push_back(c ? c : "");
+                  hi.push_back(day["temperature"].is<float>() ? day["temperature"].as<float>() : NAN);
+                  lo.push_back(day["templow"].is<float>() ? day["templow"].as<float>() : NAN);
+                }
+                ESP_LOGI("weather", "Forecast: %u days", (unsigned) ep.size());
+            - script.execute: weather_draw_forecast
+          on_error:
+            - lambda: 'ESP_LOGW("weather", "Forecast request failed: %s", error.c_str());'
+
+  - id: weather_draw_forecast
+    then:
+      - lambda: |-
+          lv_obj_t *day_l[4] = {id(wx_fc0_day), id(wx_fc1_day), id(wx_fc2_day), id(wx_fc3_day)};
+          lv_obj_t *icon_l[4] = {id(wx_fc0_icon), id(wx_fc1_icon), id(wx_fc2_icon), id(wx_fc3_icon)};
+          lv_obj_t *temp_l[4] = {id(wx_fc0_temp), id(wx_fc1_temp), id(wx_fc2_temp), id(wx_fc3_temp)};
+          static const char *const wdays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+          static const struct { const char *key; const char *icon; } icons[] = {
+            {"clear-night", "\U000F0594"},     {"cloudy", "\U000F0590"},
+            {"fog", "\U000F0591"},             {"hail", "\U000F0592"},
+            {"lightning", "\U000F0593"},       {"lightning-rainy", "\U000F067E"},
+            {"partlycloudy", "\U000F0595"},    {"pouring", "\U000F0596"},
+            {"rainy", "\U000F0597"},           {"snowy", "\U000F0598"},
+            {"snowy-rainy", "\U000F067F"},     {"sunny", "\U000F0599"},
+            {"windy", "\U000F059D"},           {"windy-variant", "\U000F059E"},
+          };
+          bool src_f = id(ha_weather_temperature_unit).state.find('F') != std::string::npos;
+          auto unit = id(display_temperature_unit).current_option();
+          auto conv = [&](float t) -> float {
+            float c = src_f ? (t - 32.0f) * 5.0f / 9.0f : t;
+            if (unit == "Fahrenheit") return c * 9.0f / 5.0f + 32.0f;
+            if (unit == "Kelvin") return c + 273.15f;
+            return c;
+          };
+          time_t now_t = ::time(nullptr);
+          struct tm now_lt;
+          localtime_r(&now_t, &now_lt);
+          const auto &ep = id(wx_fc_epoch);
+          for (size_t i = 0; i < 4; i++) {
+            if (i >= ep.size()) {
+              lv_label_set_text(day_l[i], i == 0 ? "--" : "");
+              lv_label_set_text(icon_l[i], "");
+              lv_label_set_text(temp_l[i], "");
+              continue;
+            }
+            time_t tt = (time_t) ep[i];
+            struct tm lt;
+            localtime_r(&tt, &lt);
+            bool today = lt.tm_year == now_lt.tm_year && lt.tm_yday == now_lt.tm_yday;
+            lv_label_set_text(day_l[i], today ? "Today" : wdays[lt.tm_wday]);
+            const char *icon = "\U000F05D6";
+            for (const auto &ic : icons)
+              if (id(wx_fc_cond)[i] == ic.key) { icon = ic.icon; break; }
+            lv_label_set_text(icon_l[i], icon);
+            char buf[24];
+            float h = id(wx_fc_hi)[i], l = id(wx_fc_lo)[i];
+            if (std::isnan(l)) snprintf(buf, sizeof(buf), "%.0f°", conv(h));
+            else snprintf(buf, sizeof(buf), "%.0f/%.0f°", conv(h), conv(l));
+            lv_label_set_text(temp_l[i], buf);
+          }
 
 switch:
   - platform: template
@@ -158,60 +432,129 @@ lvgl:
       scrollbar_mode: "OFF"
       widgets:
         - obj:
+            align: TOP_LEFT
+            x: 0
+            y: 0
+            width: 180
+            height: 640
+            bg_opa: TRANSP
+            border_width: 0
+            radius: 0
+            scrollable: false
+            on_short_click:
+              - script.execute: page_tap
+        - obj:
             x: 0
             y: 24
             width: 180
             height: 42
             bg_color: my_blue
             border_width: 0
+            radius: 0
+            clickable: false
+            scrollable: false
         - label:
-            align: TOP_MID
-            y: 30
+            align: TOP_LEFT
+            x: 2
+            y: 29
             text_font: montserrat_28
             text_color: my_white
             text: "WEATHER"
+        # Current conditions
+        - label:
+            id: weather_icon
+            align: TOP_MID
+            y: 72
+            text_font: wx_icons_64
+            text_color: my_white
+            text: "\U000F05D6"
         - label:
             id: weather_condition_value
             align: TOP_MID
-            y: 110
+            y: 140
             width: 176
             text_align: CENTER
-            long_mode: WRAP
-            text_font: montserrat_28
+            long_mode: DOT
+            text_font: montserrat_18
             text_color: my_white
             text: "--"
         - label:
             id: weather_temperature_value
             align: TOP_MID
-            y: 220
+            y: 164
             text_font: montserrat_48
             text_color: my_white
             text: "--"
         - label:
-            align: TOP_LEFT
-            x: 2
-            y: 340
+            id: weather_feels_value
+            align: TOP_MID
+            y: 220
             text_font: montserrat_14
-            text_color: my_white
-            text: "HUMIDITY:"
+            text_color: my_gray
+            text: ""
         - label:
             id: weather_humidity_value
-            align: TOP_MID
-            y: 360
-            text_font: montserrat_28
+            align: TOP_LEFT
+            x: 4
+            y: 248
+            text_font: montserrat_18
+            text_color: my_white
+            text: "Humidity --"
+        - label:
+            id: weather_wind_value
+            align: TOP_LEFT
+            x: 4
+            y: 274
+            text_font: montserrat_18
+            text_color: my_white
+            text: "Wind --"
+        # Sunrise / sunset
+        - label:
+            align: TOP_LEFT
+            x: 2
+            y: 304
+            text_font: wx_icons_28
+            text_color: my_yellow
+            text: "\U000F059C"
+        - label:
+            id: weather_sunrise_value
+            align: TOP_LEFT
+            x: 36
+            y: 309
+            text_font: montserrat_18
             text_color: my_white
             text: "--"
         - label:
             align: TOP_LEFT
             x: 2
-            y: 430
-            text_font: montserrat_14
-            text_color: my_white
-            text: "WIND:"
+            y: 338
+            text_font: wx_icons_28
+            text_color: my_orange
+            text: "\U000F059B"
         - label:
-            id: weather_wind_value
-            align: TOP_MID
-            y: 450
-            text_font: montserrat_28
+            id: weather_sunset_value
+            align: TOP_LEFT
+            x: 36
+            y: 343
+            text_font: montserrat_18
             text_color: my_white
             text: "--"
+        # Forecast (4 rows, 56 px each from y=384)
+        - line:
+            points:
+              - 0, 378
+              - 180, 378
+            line_width: 1
+            line_color: 0x00DFFF
+        - label: {id: wx_fc0_day, align: TOP_LEFT, x: 4, y: 400, text_font: montserrat_18, text_color: my_white, text: "--"}
+        - label: {id: wx_fc0_icon, align: TOP_LEFT, x: 64, y: 394, text_font: wx_icons_28, text_color: my_white, text: ""}
+        - label: {id: wx_fc0_temp, align: TOP_RIGHT, x: -4, y: 400, text_font: montserrat_18, text_color: my_white, text: ""}
+        - label: {id: wx_fc1_day, align: TOP_LEFT, x: 4, y: 456, text_font: montserrat_18, text_color: my_white, text: ""}
+        - label: {id: wx_fc1_icon, align: TOP_LEFT, x: 64, y: 450, text_font: wx_icons_28, text_color: my_white, text: ""}
+        - label: {id: wx_fc1_temp, align: TOP_RIGHT, x: -4, y: 456, text_font: montserrat_18, text_color: my_white, text: ""}
+        - label: {id: wx_fc2_day, align: TOP_LEFT, x: 4, y: 512, text_font: montserrat_18, text_color: my_white, text: ""}
+        - label: {id: wx_fc2_icon, align: TOP_LEFT, x: 64, y: 506, text_font: wx_icons_28, text_color: my_white, text: ""}
+        - label: {id: wx_fc2_temp, align: TOP_RIGHT, x: -4, y: 512, text_font: montserrat_18, text_color: my_white, text: ""}
+        - label: {id: wx_fc3_day, align: TOP_LEFT, x: 4, y: 568, text_font: montserrat_18, text_color: my_white, text: ""}
+        - label: {id: wx_fc3_icon, align: TOP_LEFT, x: 64, y: 562, text_font: wx_icons_28, text_color: my_white, text: ""}
+        - label: {id: wx_fc3_temp, align: TOP_RIGHT, x: -4, y: 568, text_font: montserrat_18, text_color: my_white, text: ""}

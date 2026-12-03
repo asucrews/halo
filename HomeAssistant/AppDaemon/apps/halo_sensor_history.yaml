@@ -13,3 +13,4 @@ halo_sensor_history:
   # Optionally map the rest of the batch keys:
   # statistic_id_co2: sensor.halo_co2
   # statistic_id_pm25: sensor.halo_pm_2_5_m_weight_concentration
+  # statistic_id_nox: sensor.halo_sen55_nox

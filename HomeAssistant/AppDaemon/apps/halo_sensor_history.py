@@ -35,6 +35,7 @@ DEFAULT_SENSORS = [
     ("tm", "statistic_id_temp", "°C"),
     ("vc", "statistic_id_voc", ""),
     ("rh", "statistic_id_humidity", "%"),
+    ("nx", "statistic_id_nox", ""),
 ]
 
 

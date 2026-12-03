@@ -49,8 +49,11 @@ packages:
       - TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/packages/features/airq/airq_history.yaml
       - TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/packages/features/page_rotation/page_rotation.yaml
       - TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/Halo-v1-Core.yaml
-      # Weather page: list after Halo-v1-Core.yaml so the AirQ page stays first.
+      # Pages: list after Halo-v1-Core.yaml so AirQ stays first; device page last.
       - TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/packages/features/weather/weather_ha.yaml
+      - TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/packages/features/night_mode/night_mode.yaml
+      - TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/packages/features/air_ring/air_ring.yaml
+      - TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/packages/features/device_page/device_page.yaml
 ```
 
 Do **not** add `Halo-v1.yaml` to that `files:` list.
@@ -72,31 +75,67 @@ packages/
   features/airq/airq_history.yaml
   features/page_rotation/page_rotation.yaml
   features/ota/ota_channel.yaml         # optional (see above)
-  features/weather/weather_ha.yaml      # weather page (on by default)
+  features/weather/weather_ha.yaml      # weather page (+ fonts/ icon subset)
+  features/night_mode/night_mode.yaml   # night dimming
+  features/air_ring/air_ring.yaml       # ring follows AQI colour
+  features/device_page/device_page.yaml # device page (keep last)
   features/wireguard/wireguard.yaml     # optional
 ```
 
-## Pages and weather
+## Pages
 
-The display has an AirQ page and, with `weather_ha.yaml`, a weather page
-(condition, temperature, humidity, wind) read from a Home Assistant weather
-entity. Set the entity in your device YAML:
+Tap empty screen space to go to the next page. The clock, Wi-Fi icon and logo
+stay at the top of every page.
+
+1. **AirQ** — AQI, temperature, humidity, pressure, CO2, particles, VOC.
+2. **Gases** — MiCS-4514 CO, NO2, H2, methane, ethanol, ammonia, plus SEN55 NOx.
+3. **Weather** (`weather_ha.yaml`) — condition icon, temperature, feels-like,
+   humidity, wind, next sunrise/sunset and a 4-day forecast.
+4. **Device** (`device_page.yaml`) — firmware, IP, Wi-Fi, uptime and whether
+   each sensor is responding. Reachable by tapping; never auto-rotated to.
+
+- **Auto Page Rotation** switches pages every **Auto Page Rotation Interval**
+  seconds, waiting a full interval after the last tap.
+- **Page Rotation: AirQ / Gases / Weather Page** take a page out of both
+  rotation and tapping.
+
+**Hold to adjust offsets:** hold the TEMP or RH row (AirQ page) or the NO2 row
+(Gases page) to open an editor with − / + buttons. Tap outside the panel or
+press Done to close. These are the same offsets as the HA number entities.
+
+### Weather
+
+Set the entity in your device YAML (default `weather.forecast_home`):
 
 ```yaml
 substitutions:
-  weather_entity_id: weather.forecast_home   # default; change to your entity
+  weather_entity_id: weather.forecast_home
 ```
 
-The clock, Wi-Fi icon and logo stay at the top of every page.
+Temperatures use the **Display Temperature Unit**, whatever unit the weather
+entity reports. Sunrise/sunset come from HA's `sun.sun`. The forecast is read
+with the `weather.get_forecasts` action every 30 minutes, so the device needs
+**Allow the device to perform Home Assistant actions** turned on in the ESPHome
+integration (the AQI history package already needs it).
 
-- Tap the screen to go to the next page.
-- **Auto Page Rotation** switches pages every **Auto Page Rotation Interval**
-  seconds, waiting a full interval after the last tap.
-- **Page Rotation: AirQ Page** / **Page Rotation: Weather Page** take a page
-  out of both rotation and tapping.
+## Night mode (`night_mode.yaml`)
 
-The weather temperature uses the same **Display Temperature Unit** as the AirQ
-page, whatever unit the weather entity reports.
+**Night Mode** select: *Off*, *Sunset to Sunrise* (HA's `sun.sun`), or *Fixed
+Hours* (**Night Start Hour** to **Night End Hour**). At night the backlight is
+capped at **Night Backlight Level** and the LED ring at **Night Ring
+Brightness**; levels are restored in the morning unless you changed them
+during the night. **Night Mode Active** shows the current state.
+
+## LED ring air quality (`air_ring.yaml`)
+
+With **LED Ring: Air Quality Colour** on (default), the ring stays on in the
+current AQI colour. Pulse, Scan and Twinkle take the AQI colour; Rainbow and
+Color Wipe keep their own. Turn the switch off to control the ring yourself.
+
+## AQI history
+
+The offline buffer now also stores the SEN55 NOx index as `nx`. The AppDaemon
+importer maps it with `statistic_id_nox`.
 
 ## OTA update channel
 

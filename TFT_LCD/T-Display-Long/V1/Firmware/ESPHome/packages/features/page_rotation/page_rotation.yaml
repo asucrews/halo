@@ -1,9 +1,10 @@
-# Page rotation for the LVGL pages (AirQ main_page, plus weather_page when the
-# weather package is included).
+# Page rotation for the LVGL pages: AirQ (main_page) and Gases (in
+# Halo-v1-Core.yaml), Weather (weather_ha.yaml) and Device (device_page.yaml).
 #
 # - "Auto Page Rotation" switches pages every "Auto Page Rotation Interval".
-# - Tapping the screen goes to the next page; rotation then waits a full
-#   interval after the last touch before moving on.
+# - Tapping empty screen space goes to the next page; rotation then waits a
+#   full interval after the last touch before moving on.
+# - The Device page is reachable by tapping but is never auto-rotated to.
 # - Each page has a "Page Rotation: <page>" switch. A page that is switched off
 #   is skipped by both auto rotation and taps (LVGL page `skip`).
 # Pages rotate in the order they are defined in YAML (main_page first).
@@ -25,6 +26,14 @@ globals:
     type: unsigned long
     restore_value: no
     initial_value: "0"
+  - id: page_auto_advance
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  - id: page_rotation_gases_enabled
+    type: bool
+    restore_value: yes
+    initial_value: "true"
 
 number:
   - platform: template
@@ -68,12 +77,26 @@ switch:
       - lambda: "id(page_rotation_AirQ_enabled) = true; id(main_page)->skip = false;"
     on_turn_off:
       - lambda: "id(page_rotation_AirQ_enabled) = false; id(main_page)->skip = true;"
+  - platform: template
+    name: "Page Rotation: Gases Page"
+    id: page_rotation_gases_switch
+    icon: mdi:molecule
+    restore_mode: RESTORE_DEFAULT_ON
+    optimistic: true
+    entity_category: "config"
+    on_turn_on:
+      - lambda: "id(page_rotation_gases_enabled) = true; id(gases_page)->skip = false;"
+    on_turn_off:
+      - lambda: "id(page_rotation_gases_enabled) = false; id(gases_page)->skip = true;"
 
-touchscreen:
-  - id: !extend lily_touch
-    on_release:
+script:
+  # Tap on empty screen space (each page's lowest widget calls this).
+  - id: page_tap
+    then:
+      - lambda: |-
+          id(page_auto_advance) = false;
+          id(last_auto_rotation_time) = millis();
       - lvgl.page.next:
-      - lambda: "id(last_auto_rotation_time) = millis();"
 
 interval:
   - interval: 1s
@@ -81,14 +104,19 @@ interval:
       - if:
           condition:
             lambda: |-
-              // Keep the page's rotation skip flag in sync with the restored switch.
+              // Keep the pages' skip flags in sync with the restored switches.
               id(main_page)->skip = !id(page_rotation_AirQ_enabled);
+              id(gases_page)->skip = !id(page_rotation_gases_enabled);
               if (!id(boot_complete) || !id(auto_page_rotation_enabled)) return false;
+              if (id(offset_editor_target) != 0) return false;  // editor open
               unsigned long now = millis();
               unsigned long interval_ms = (unsigned long)id(auto_page_rotation_interval) * 1000UL;
               if ((now - id(last_auto_rotation_time)) < interval_ms) return false;
               if ((now - id(last_touch_time)) < interval_ms) return false;
               id(last_auto_rotation_time) = now;
+              // Pages that stay out of auto rotation (device page) check this
+              // in on_load and move on.
+              id(page_auto_advance) = true;
               return true;
           then:
             # No animation: a full-screen slide costs many QSPI redraws.

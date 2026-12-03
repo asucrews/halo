@@ -51,6 +51,10 @@ wifi:
 # logger level comes from packages/system/esphome_core.yaml
 
 globals:
+  - id: offset_editor_target
+    type: int
+    restore_value: no
+    initial_value: "0"
   - id: cycleCounter
     type: int
     restore_value: no
@@ -357,6 +361,104 @@ script:
             }
             return time_buf;
 
+  # ---- On-screen offset editor (item: hold a row to adjust its offset) ----
+  # target: 1 = SEN55 temperature, 2 = SEN55 humidity, 3 = MiCS NO2
+  - id: offset_editor_open
+    parameters:
+      target: int
+    then:
+      - lambda: 'id(offset_editor_target) = target;'
+      - script.execute: offset_editor_refresh
+      - lvgl.widget.show: offset_editor
+
+  - id: offset_editor_close
+    then:
+      - lambda: 'id(offset_editor_target) = 0;'
+      - lvgl.widget.hide: offset_editor
+      - lambda: 'id(last_auto_rotation_time) = millis();'
+
+  - id: offset_editor_step
+    parameters:
+      up: bool
+    then:
+      - if:
+          condition:
+            lambda: 'return id(offset_editor_target) == 1;'
+          then:
+            - if:
+                condition:
+                  lambda: 'return up;'
+                then:
+                  - number.increment:
+                      id: sen55_temperature_offset
+                      cycle: false
+                else:
+                  - number.decrement:
+                      id: sen55_temperature_offset
+                      cycle: false
+      - if:
+          condition:
+            lambda: 'return id(offset_editor_target) == 2;'
+          then:
+            - if:
+                condition:
+                  lambda: 'return up;'
+                then:
+                  - number.increment:
+                      id: sen55_humidity_offset
+                      cycle: false
+                else:
+                  - number.decrement:
+                      id: sen55_humidity_offset
+                      cycle: false
+      - if:
+          condition:
+            lambda: 'return id(offset_editor_target) == 3;'
+          then:
+            - if:
+                condition:
+                  lambda: 'return up;'
+                then:
+                  - number.increment:
+                      id: mics4514_no2_offset
+                      cycle: false
+                else:
+                  - number.decrement:
+                      id: mics4514_no2_offset
+                      cycle: false
+      - script.execute: offset_editor_refresh
+
+  - id: offset_editor_refresh
+    then:
+      - lvgl.label.update:
+          id: offset_editor_title
+          text: !lambda |-
+            switch (id(offset_editor_target)) {
+              case 1: return "TEMP OFFSET";
+              case 2: return "RH OFFSET";
+              case 3: return "NO2 OFFSET";
+              default: return "OFFSET";
+            }
+      - lvgl.label.update:
+          id: offset_editor_value
+          text: !lambda |-
+            static char buffer[20];
+            switch (id(offset_editor_target)) {
+              case 1:
+                // Stored in °C; the sensor reading is lowered by this amount.
+                snprintf(buffer, sizeof(buffer), "%.1f\u00B0C", id(sen55_temperature_offset).state);
+                break;
+              case 2:
+                snprintf(buffer, sizeof(buffer), "%.1f%%", id(sen55_humidity_offset).state);
+                break;
+              case 3:
+                snprintf(buffer, sizeof(buffer), "%.2f", id(mics4514_no2_offset).state);
+                break;
+              default:
+                buffer[0] = 0;
+            }
+            return buffer;
+
   # ASC must be written while the SCD4x is idle (same sequence as forced cal).
   - id: set_co2_auto_calibration
     mode: restart
@@ -609,6 +711,7 @@ sensor:
     address: 0x75
 
   - platform: bme280_i2c
+    id: bme280
     i2c_id: lily_i2c
     temperature:
       name: "BME280 Temperature"
@@ -616,6 +719,14 @@ sensor:
     pressure:
       name: "BME280 Pressure"
       id: bme280pressure
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: pressure_value
+              text: !lambda |-
+                static char buffer[10];
+                snprintf(buffer, sizeof(buffer), "%.0f", x);
+                return buffer;
     humidity:
       name: "BME280 Humidity"
 
@@ -784,6 +895,17 @@ sensor:
     nox_index:
       name: "SEN55 NOX"
       id: sen55_nox
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: nox_value
+              text: !lambda |-
+                static char buffer[10];
+                snprintf(buffer, sizeof(buffer), "%3d", (int)x);
+                return buffer;
+              # NOx index: 1 is the baseline; Sensirion treats >20 as elevated.
+              text_color: !lambda |-
+                return lv_color_hex(x <= 20 ? ${c_good} : x <= 150 ? ${c_fair} : x <= 300 ? ${c_poor} : ${c_bad});
 
 button:
   - platform: restart
@@ -915,6 +1037,7 @@ light:
           reverse: false
 
   - platform: monochromatic
+    id: display_backlight
     output: backlight
     name: "Display Backlight"
     restore_mode: ALWAYS_ON
@@ -952,12 +1075,116 @@ lvgl:
           x: 42
           y: -309
           text: "\uF1EB"
+      # Offset editor: hold the TEMP or RH row (AirQ page) or the NO2 row (Gases
+      # page). Tap outside the panel or press Done to close.
+      - obj:
+          id: offset_editor
+          hidden: true
+          align: TOP_LEFT
+          x: 0
+          y: 0
+          width: 180
+          height: 640
+          bg_color: my_black
+          bg_opa: 70%
+          border_width: 0
+          radius: 0
+          scrollable: false
+          on_short_click:
+            - script.execute: offset_editor_close
+          widgets:
+            - obj:
+                align: CENTER
+                width: 172
+                height: 230
+                bg_color: 0x202020
+                border_color: my_gray
+                border_width: 1
+                radius: 8
+                scrollable: false
+                widgets:
+                  - label:
+                      id: offset_editor_title
+                      align: TOP_MID
+                      y: 4
+                      text_font: montserrat_18
+                      text_color: my_white
+                      text: "OFFSET"
+                  - label:
+                      id: offset_editor_value
+                      align: TOP_MID
+                      y: 44
+                      text_font: montserrat_28
+                      text_color: my_white
+                      text: "0.0"
+                  - button:
+                      align: TOP_LEFT
+                      x: 2
+                      y: 96
+                      width: 70
+                      height: 50
+                      on_click:
+                        - script.execute:
+                            id: offset_editor_step
+                            up: false
+                      on_long_press_repeat:
+                        - script.execute:
+                            id: offset_editor_step
+                            up: false
+                      widgets:
+                        - label:
+                            align: CENTER
+                            text_font: montserrat_28
+                            text: "-"
+                  - button:
+                      align: TOP_RIGHT
+                      x: -2
+                      y: 96
+                      width: 70
+                      height: 50
+                      on_click:
+                        - script.execute:
+                            id: offset_editor_step
+                            up: true
+                      on_long_press_repeat:
+                        - script.execute:
+                            id: offset_editor_step
+                            up: true
+                      widgets:
+                        - label:
+                            align: CENTER
+                            text_font: montserrat_28
+                            text: "+"
+                  - button:
+                      align: BOTTOM_MID
+                      y: -2
+                      width: 150
+                      height: 40
+                      on_click:
+                        - script.execute: offset_editor_close
+                      widgets:
+                        - label:
+                            align: CENTER
+                            text_font: montserrat_18
+                            text: "Done"
   pages:
-    # main_page must stay first: it is shown at boot.
+    # Page order = tap / rotation order. main_page must stay first (shown at boot).
     - id: main_page
       bg_color: my_black
       scrollbar_mode: "OFF"
       widgets:
+        - obj:
+            align: TOP_LEFT
+            x: 0
+            y: 0
+            width: 180
+            height: 640
+            bg_opa: TRANSP
+            border_width: 0
+            radius: 0
+            scrollable: false
+            on_short_click:
+              - script.execute: page_tap
 # AQI box
         - obj:
             id: aqi_widget
@@ -967,6 +1194,9 @@ lvgl:
             height: 42
             bg_color: 0x76fa76
             border_width: 0
+            radius: 0
+            clickable: false
+            scrollable: false
         - label:
             id: aqi_label
             align: LEFT_MID
@@ -984,8 +1214,7 @@ lvgl:
             long_mode: WRAP
             x: 90
             y: -275
-            text: "000"                              
-# Temperature box
+            text: "000"
         - label:
             id: temperature_label
             align: LEFT_MID
@@ -993,8 +1222,8 @@ lvgl:
             text_color: my_white
             long_mode: WRAP
             x: 2
-            y: -246
-            text: "TEMP:"               
+            y: -240
+            text: "TEMP:"
         - label:
             id: temperature_value
             align: CENTER
@@ -1002,8 +1231,8 @@ lvgl:
             text_color: my_white
             long_mode: WRAP
             x: 0
-            y: -234
-            text: "000.0" 
+            y: -222
+            text: "000.0"
         - label:
             id: temperature_units
             align: RIGHT_MID
@@ -1011,424 +1240,30 @@ lvgl:
             text_color: my_white
             long_mode: WRAP
             x: -8
-            y: -234
-            text: "\u00B0F"                     
-        - line:
-            points:
-              - 0, 106
-              - 180, 106
-            line_width: 1
-            line_color: 0x00dfff
-# CO2 box
-        - label:
-            id: co2_label
-            align: LEFT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: 2
-            y: -205
-            text: "CO2:"               
-        - label:
-            id: co2_value
-            align: CENTER
-            text_font: montserrat_28
-            text_color: my_white
-            long_mode: WRAP
+            y: -222
+            text: "\u00B0F"
+        - obj:
+            align: TOP_LEFT
             x: 0
-            y: -193
-            text: "0000" 
-        - label:
-            id: co2_units
-            align: RIGHT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: -2
-            y: -193
-            text: "PPM"                     
+            y: 66
+            width: 180
+            height: 60
+            bg_opa: TRANSP
+            border_width: 0
+            radius: 0
+            scrollable: false
+            on_short_click:
+              - script.execute: page_tap
+            on_long_press:
+              - script.execute:
+                  id: offset_editor_open
+                  target: 1
         - line:
             points:
-              - 0, 147
-              - 180, 147
+              - 0, 126
+              - 180, 126
             line_width: 1
-            line_color: 0x00dfff                              
-# PM1 box
-        - label:
-            id: pm1_label
-            align: LEFT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: 2
-            y: -164
-            text: "PM1:"               
-        - label:
-            id: pm1_value
-            align: RIGHT_MID
-            text_font: montserrat_28
-            text_color: my_white
-            long_mode: WRAP
-            x: -51
-            y: -152
-            text: "000.0" 
-        - label:
-            id: pm1_units
-            align: RIGHT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: -2
-            y: -152
-            text: "ug/m3"                     
-        - line:
-            points:
-              - 0, 188
-              - 180, 188
-            line_width: 1
-            line_color: 0x00dfff             
-# PM2.5 box
-        - label:
-            id: pm25_label
-            align: LEFT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: 2
-            y: -123
-            text: "PM2.5:"               
-        - label:
-            id: pm25_value
-            align: RIGHT_MID
-            text_font: montserrat_28
-            text_color: my_white
-            long_mode: WRAP
-            x: -51
-            y: -111
-            text: "000.0" 
-        - label:
-            id: pm25_units
-            align: RIGHT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: -2
-            y: -111
-            text: "ug/m3"                     
-        - line:
-            points:
-              - 0, 229
-              - 180, 229
-            line_width: 1
-            line_color: 0x00dfff              
-# PM4 box
-        - label:
-            id: pm4_label
-            align: LEFT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: 2
-            y: -82
-            text: "PM4:"               
-        - label:
-            id: pm4_value
-            align: RIGHT_MID
-            text_font: montserrat_28
-            text_color: my_white
-            long_mode: WRAP
-            x: -51
-            y: -70
-            text: "000.0" 
-        - label:
-            id: pm4_units
-            align: RIGHT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: -2
-            y: -70
-            text: "ug/m3"                     
-        - line:
-            points:
-              - 0, 270
-              - 180, 270
-            line_width: 1
-            line_color: 0x00dfff 
-# PM10 box
-        - label:
-            id: pm10_label
-            align: LEFT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: 2
-            y: -41
-            text: "PM10:"               
-        - label:
-            id: pm10_value
-            align: RIGHT_MID
-            text_font: montserrat_28
-            text_color: my_white
-            long_mode: WRAP
-            x: -51
-            y: -29
-            text: "000.0" 
-        - label:
-            id: pm10_units
-            align: RIGHT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: -2
-            y: -29
-            text: "ug/m3"                     
-        - line:
-            points:
-              - 0, 311
-              - 180, 311
-            line_width: 1
-            line_color: 0x00dfff
-# VOC box
-        - label:
-            id: voc_label
-            align: LEFT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: 2
-            y: 0
-            text: "VOC:"               
-        - label:
-            id: voc_value
-            align: RIGHT_MID
-            text_font: montserrat_28
-            text_color: my_white
-            long_mode: WRAP
-            x: -51
-            y: 12
-            text: "000.0"               
-        - label:
-            id: voc_units
-            align: RIGHT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: -2
-            y: 12
-            text: "IDX"                     
-        - line:
-            points:
-              - 0, 352
-              - 180, 352
-            line_width: 1
-            line_color: 0x00dfff
-# CO box
-        - label:
-            id: co_label
-            align: LEFT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: 2
-            y: 41
-            text: "CO:"               
-        - label:
-            id: co_value
-            align: RIGHT_MID
-            text_font: montserrat_28
-            text_color: my_white
-            long_mode: WRAP
-            x: -51
-            y: 53
-            text: "000.0" 
-        - label:
-            id: co_units
-            align: RIGHT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: -2
-            y: 53
-            text: "PPM"                     
-        - line:
-            points:
-              - 0, 393
-              - 180, 393
-            line_width: 1
-            line_color: 0x00dfff
-# Ethanol box
-        - label:
-            id: ethanol_label
-            align: LEFT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: SCROLL
-            width: 40
-            x: 2
-            y: 82
-            text: "C2H5OH:"           
-        - label:
-            id: ethanol_value
-            align: RIGHT_MID
-            text_font: montserrat_28
-            text_color: my_white
-            long_mode: WRAP
-            x: -51
-            y: 94
-            text: "000.0" 
-        - label:
-            id: ethanol_units
-            align: RIGHT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: -2
-            y: 94
-            text: "PPM"                     
-        - line:
-            points:
-              - 0, 434
-              - 180, 434
-            line_width: 1
-            line_color: 0x00dfff
-# Hydrogen box
-        - label:
-            id: h2_label
-            align: LEFT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: 2
-            y: 124
-            text: "H2:"              
-        - label:
-            id: h2_value
-            align: RIGHT_MID
-            text_font: montserrat_28
-            text_color: my_white
-            long_mode: WRAP
-            x: -51
-            y: 135
-            text: "000.0" 
-        - label:
-            id: h2_units
-            align: RIGHT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: -2
-            y: 135
-            text: "PPM"                     
-        - line:
-            points:
-              - 0, 475
-              - 180, 475
-            line_width: 1
-            line_color: 0x00dfff
-# NO2 box
-        - label:
-            id: no2_label
-            align: LEFT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: 2
-            y: 165
-            text: "NO2:"              
-        - label:
-            id: no2_value
-            align: RIGHT_MID
-            text_font: montserrat_28
-            text_color: my_white
-            long_mode: WRAP
-            x: -51
-            y: 176
-            text: "000.0" 
-        - label:
-            id: no2_units
-            align: RIGHT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: -2
-            y: 176
-            text: "PPM"                     
-        - line:
-            points:
-              - 0, 516
-              - 180, 516
-            line_width: 1
-            line_color: 0x00dfff
-# NH3 box
-        - label:
-            id: nh3_label
-            align: LEFT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: 2
-            y: 206
-            text: "NH3:"              
-        - label:
-            id: nh3_value
-            align: RIGHT_MID
-            text_font: montserrat_28
-            text_color: my_white
-            long_mode: WRAP
-            x: -51
-            y: 217
-            text: "000.0" 
-        - label:
-            id: nh3_units
-            align: RIGHT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: -2
-            y: 217
-            text: "PPM"                     
-        - line:
-            points:
-              - 0, 557
-              - 180, 557
-            line_width: 1
-            line_color: 0x00dfff
-# CH4 box
-        - label:
-            id: ch4_label
-            align: LEFT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: 2
-            y: 247
-            text: "CH4:"              
-        - label:
-            id: ch4_value
-            align: RIGHT_MID
-            text_font: montserrat_28
-            text_color: my_white
-            long_mode: WRAP
-            x: -51
-            y: 258
-            text: "000.0" 
-        - label:
-            id: ch4_units
-            align: RIGHT_MID
-            text_font: montserrat_14
-            text_color: my_white
-            long_mode: WRAP
-            x: -2
-            y: 258
-            text: "PPM"                     
-        - line:
-            points:
-              - 0, 598
-              - 180, 598
-            line_width: 1
-            line_color: 0x00dfff
-# RH box
+            line_color: 0x00DFFF
         - label:
             id: rh_label
             align: LEFT_MID
@@ -1436,8 +1271,8 @@ lvgl:
             text_color: my_white
             long_mode: WRAP
             x: 2
-            y: 287
-            text: "RH:"              
+            y: -180
+            text: "RH:"
         - label:
             id: rh_value
             align: RIGHT_MID
@@ -1445,8 +1280,8 @@ lvgl:
             text_color: my_white
             long_mode: WRAP
             x: -51
-            y: 299
-            text: "000.0" 
+            y: -162
+            text: "000"
         - label:
             id: rh_units
             align: RIGHT_MID
@@ -1454,5 +1289,531 @@ lvgl:
             text_color: my_white
             long_mode: WRAP
             x: -2
-            y: 299
+            y: -162
             text: "%"
+        - obj:
+            align: TOP_LEFT
+            x: 0
+            y: 126
+            width: 180
+            height: 60
+            bg_opa: TRANSP
+            border_width: 0
+            radius: 0
+            scrollable: false
+            on_short_click:
+              - script.execute: page_tap
+            on_long_press:
+              - script.execute:
+                  id: offset_editor_open
+                  target: 2
+        - line:
+            points:
+              - 0, 186
+              - 180, 186
+            line_width: 1
+            line_color: 0x00DFFF
+        - label:
+            id: pressure_label
+            align: LEFT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: 2
+            y: -120
+            text: "PRESS:"
+        - label:
+            id: pressure_value
+            align: RIGHT_MID
+            text_font: montserrat_28
+            text_color: my_white
+            long_mode: WRAP
+            x: -51
+            y: -102
+            text: "0000"
+        - label:
+            id: pressure_units
+            align: RIGHT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: -2
+            y: -102
+            text: "hPa"
+        - line:
+            points:
+              - 0, 246
+              - 180, 246
+            line_width: 1
+            line_color: 0x00DFFF
+        - label:
+            id: co2_label
+            align: LEFT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: 2
+            y: -60
+            text: "CO2:"
+        - label:
+            id: co2_value
+            align: CENTER
+            text_font: montserrat_28
+            text_color: my_white
+            long_mode: WRAP
+            x: 0
+            y: -42
+            text: "0000"
+        - label:
+            id: co2_units
+            align: RIGHT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: -2
+            y: -42
+            text: "PPM"
+        - line:
+            points:
+              - 0, 306
+              - 180, 306
+            line_width: 1
+            line_color: 0x00DFFF
+        - label:
+            id: pm1_label
+            align: LEFT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: 2
+            y: 0
+            text: "PM1:"
+        - label:
+            id: pm1_value
+            align: RIGHT_MID
+            text_font: montserrat_28
+            text_color: my_white
+            long_mode: WRAP
+            x: -51
+            y: 18
+            text: "000.0"
+        - label:
+            id: pm1_units
+            align: RIGHT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: -2
+            y: 18
+            text: "ug/m3"
+        - line:
+            points:
+              - 0, 366
+              - 180, 366
+            line_width: 1
+            line_color: 0x00DFFF
+        - label:
+            id: pm25_label
+            align: LEFT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: 2
+            y: 60
+            text: "PM2.5:"
+        - label:
+            id: pm25_value
+            align: RIGHT_MID
+            text_font: montserrat_28
+            text_color: my_white
+            long_mode: WRAP
+            x: -51
+            y: 78
+            text: "000.0"
+        - label:
+            id: pm25_units
+            align: RIGHT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: -2
+            y: 78
+            text: "ug/m3"
+        - line:
+            points:
+              - 0, 426
+              - 180, 426
+            line_width: 1
+            line_color: 0x00DFFF
+        - label:
+            id: pm4_label
+            align: LEFT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: 2
+            y: 120
+            text: "PM4:"
+        - label:
+            id: pm4_value
+            align: RIGHT_MID
+            text_font: montserrat_28
+            text_color: my_white
+            long_mode: WRAP
+            x: -51
+            y: 138
+            text: "000.0"
+        - label:
+            id: pm4_units
+            align: RIGHT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: -2
+            y: 138
+            text: "ug/m3"
+        - line:
+            points:
+              - 0, 486
+              - 180, 486
+            line_width: 1
+            line_color: 0x00DFFF
+        - label:
+            id: pm10_label
+            align: LEFT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: 2
+            y: 180
+            text: "PM10:"
+        - label:
+            id: pm10_value
+            align: RIGHT_MID
+            text_font: montserrat_28
+            text_color: my_white
+            long_mode: WRAP
+            x: -51
+            y: 198
+            text: "000.0"
+        - label:
+            id: pm10_units
+            align: RIGHT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: -2
+            y: 198
+            text: "ug/m3"
+        - line:
+            points:
+              - 0, 546
+              - 180, 546
+            line_width: 1
+            line_color: 0x00DFFF
+        - label:
+            id: voc_label
+            align: LEFT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: 2
+            y: 240
+            text: "VOC:"
+        - label:
+            id: voc_value
+            align: RIGHT_MID
+            text_font: montserrat_28
+            text_color: my_white
+            long_mode: WRAP
+            x: -51
+            y: 258
+            text: "000"
+        - label:
+            id: voc_units
+            align: RIGHT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: -2
+            y: 258
+            text: "IDX"
+
+    - id: gases_page
+      bg_color: my_black
+      scrollbar_mode: "OFF"
+      widgets:
+        - obj:
+            align: TOP_LEFT
+            x: 0
+            y: 0
+            width: 180
+            height: 640
+            bg_opa: TRANSP
+            border_width: 0
+            radius: 0
+            scrollable: false
+            on_short_click:
+              - script.execute: page_tap
+        - obj:
+            id: gases_header
+            x: 0
+            y: 24
+            width: 180
+            height: 42
+            bg_color: my_teal
+            border_width: 0
+            radius: 0
+            clickable: false
+            scrollable: false
+        - label:
+            id: gases_title
+            align: LEFT_MID
+            text_font: montserrat_28
+            text_color: my_black
+            long_mode: WRAP
+            x: 2
+            y: -275
+            text: "GASES"
+        - label:
+            id: co_label
+            align: LEFT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: 2
+            y: -240
+            text: "CO:"
+        - label:
+            id: co_value
+            align: RIGHT_MID
+            text_font: montserrat_28
+            text_color: my_white
+            long_mode: WRAP
+            x: -51
+            y: -222
+            text: "0.00"
+        - label:
+            id: co_units
+            align: RIGHT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: -2
+            y: -222
+            text: "PPM"
+        - line:
+            points:
+              - 0, 126
+              - 180, 126
+            line_width: 1
+            line_color: 0x00DFFF
+        - label:
+            id: no2_label
+            align: LEFT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: 2
+            y: -180
+            text: "NO2:"
+        - label:
+            id: no2_value
+            align: RIGHT_MID
+            text_font: montserrat_28
+            text_color: my_white
+            long_mode: WRAP
+            x: -51
+            y: -162
+            text: "0.00"
+        - label:
+            id: no2_units
+            align: RIGHT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: -2
+            y: -162
+            text: "PPM"
+        - obj:
+            align: TOP_LEFT
+            x: 0
+            y: 126
+            width: 180
+            height: 60
+            bg_opa: TRANSP
+            border_width: 0
+            radius: 0
+            scrollable: false
+            on_short_click:
+              - script.execute: page_tap
+            on_long_press:
+              - script.execute:
+                  id: offset_editor_open
+                  target: 3
+        - line:
+            points:
+              - 0, 186
+              - 180, 186
+            line_width: 1
+            line_color: 0x00DFFF
+        - label:
+            id: h2_label
+            align: LEFT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: 2
+            y: -120
+            text: "H2:"
+        - label:
+            id: h2_value
+            align: RIGHT_MID
+            text_font: montserrat_28
+            text_color: my_white
+            long_mode: WRAP
+            x: -51
+            y: -102
+            text: "0.00"
+        - label:
+            id: h2_units
+            align: RIGHT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: -2
+            y: -102
+            text: "PPM"
+        - line:
+            points:
+              - 0, 246
+              - 180, 246
+            line_width: 1
+            line_color: 0x00DFFF
+        - label:
+            id: ch4_label
+            align: LEFT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: 2
+            y: -60
+            text: "CH4:"
+        - label:
+            id: ch4_value
+            align: RIGHT_MID
+            text_font: montserrat_28
+            text_color: my_white
+            long_mode: WRAP
+            x: -51
+            y: -42
+            text: "0"
+        - label:
+            id: ch4_units
+            align: RIGHT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: -2
+            y: -42
+            text: "PPM"
+        - line:
+            points:
+              - 0, 306
+              - 180, 306
+            line_width: 1
+            line_color: 0x00DFFF
+        - label:
+            id: ethanol_label
+            align: LEFT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            width: 40
+            x: 2
+            y: 0
+            text: "C2H5OH:"
+        - label:
+            id: ethanol_value
+            align: RIGHT_MID
+            text_font: montserrat_28
+            text_color: my_white
+            long_mode: WRAP
+            x: -51
+            y: 18
+            text: "0.00"
+        - label:
+            id: ethanol_units
+            align: RIGHT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: -2
+            y: 18
+            text: "PPM"
+        - line:
+            points:
+              - 0, 366
+              - 180, 366
+            line_width: 1
+            line_color: 0x00DFFF
+        - label:
+            id: nh3_label
+            align: LEFT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: 2
+            y: 60
+            text: "NH3:"
+        - label:
+            id: nh3_value
+            align: RIGHT_MID
+            text_font: montserrat_28
+            text_color: my_white
+            long_mode: WRAP
+            x: -51
+            y: 78
+            text: "0.00"
+        - label:
+            id: nh3_units
+            align: RIGHT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: -2
+            y: 78
+            text: "PPM"
+        - line:
+            points:
+              - 0, 426
+              - 180, 426
+            line_width: 1
+            line_color: 0x00DFFF
+        - label:
+            id: nox_label
+            align: LEFT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: 2
+            y: 120
+            text: "NOx:"
+        - label:
+            id: nox_value
+            align: RIGHT_MID
+            text_font: montserrat_28
+            text_color: my_white
+            long_mode: WRAP
+            x: -51
+            y: 138
+            text: "000"
+        - label:
+            id: nox_units
+            align: RIGHT_MID
+            text_font: montserrat_14
+            text_color: my_white
+            long_mode: WRAP
+            x: -2
+            y: 138
+            text: "IDX"

@@ -1,0 +1,122 @@
+# Device page: firmware, network and sensor status.
+# Reachable by tapping; auto page rotation skips it.
+# Include it last (after weather) so it is the last page.
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"
+      id: device_ip
+      entity_category: "diagnostic"
+    ssid:
+      name: "Connected SSID"
+      id: device_ssid
+      entity_category: "diagnostic"
+
+lvgl:
+  pages:
+    - id: device_page
+      bg_color: my_black
+      scrollbar_mode: "OFF"
+      on_load:
+        # Arrived here from auto rotation: move straight on.
+        - if:
+            condition:
+              lambda: "return id(page_auto_advance);"
+            then:
+              - lvgl.page.next:
+            else:
+              - script.execute: device_page_refresh
+      widgets:
+        - obj:
+            align: TOP_LEFT
+            x: 0
+            y: 0
+            width: 180
+            height: 640
+            bg_opa: TRANSP
+            border_width: 0
+            radius: 0
+            scrollable: false
+            on_short_click:
+              - script.execute: page_tap
+        - obj:
+            x: 0
+            y: 24
+            width: 180
+            height: 42
+            bg_color: my_gray
+            border_width: 0
+            radius: 0
+            clickable: false
+            scrollable: false
+        - label:
+            align: TOP_LEFT
+            x: 2
+            y: 29
+            text_font: montserrat_28
+            text_color: my_black
+            text: "DEVICE"
+        # Two-column list: caption (left, small) over value (larger).
+        - label:
+            align: TOP_LEFT
+            x: 4
+            y: 76
+            width: 172
+            long_mode: WRAP
+            text_font: montserrat_18
+            text_color: my_white
+            text_line_space: 8
+            id: device_info
+            text: "..."
+
+script:
+  - id: device_page_refresh
+    then:
+      - lvgl.label.update:
+          id: device_info
+          text: !lambda |-
+            auto status = [](esphome::Component *c) -> const char * {
+              if (c == nullptr) return "-";
+              if (c->is_failed()) return "FAILED";
+              if (c->status_has_warning()) return "warning";
+              return "OK";
+            };
+            char up[24];
+            float s = id(sys_uptime).state;
+            if (std::isnan(s)) {
+              snprintf(up, sizeof(up), "--");
+            } else {
+              uint32_t t = (uint32_t) s;
+              snprintf(up, sizeof(up), "%ud %02u:%02u", (unsigned) (t / 86400), (unsigned) (t / 3600 % 24),
+                       (unsigned) (t / 60 % 60));
+            }
+            float rssi = id(wifi_signal_db).state;
+            char rssi_s[16];
+            if (std::isnan(rssi)) snprintf(rssi_s, sizeof(rssi_s), "--");
+            else snprintf(rssi_s, sizeof(rssi_s), "%.0f dBm", rssi);
+
+            static std::string text;
+            text.clear();
+            text += "FIRMWARE\n  ${version}\n";
+            text += "ESPHOME\n  " ESPHOME_VERSION "\n";
+            text += "IP\n  " + id(device_ip).state + "\n";
+            text += "WI-FI\n  " + id(device_ssid).state + "\n";
+            text += std::string("SIGNAL\n  ") + rssi_s + "\n";
+            text += std::string("UPTIME\n  ") + up + "\n";
+            text += "\nSENSORS\n";
+            text += std::string("  SCD40   ") + status(id(scd40)) + "\n";
+            text += std::string("  SEN55   ") + status(id(sen55)) + "\n";
+            text += std::string("  BME280  ") + status(id(bme280)) + "\n";
+            text += std::string("  MiCS    ") + status(id(mics4514));
+            return text;
+
+interval:
+  # Refresh while the device page is showing.
+  - interval: 5s
+    then:
+      - if:
+          condition:
+            lambda: "return lv_screen_active() == id(device_page)->obj;"
+          then:
+            - script.execute: device_page_refresh

@@ -72,3 +72,9 @@ packages:
   # Weather page. Must come after core so the AirQ page stays first.
   # Set substitutions.weather_entity_id in your device YAML (default weather.forecast_home).
   weather: !include packages/features/weather/weather_ha.yaml
+  # Dims the backlight and ring at night (Night Mode select).
+  night_mode: !include packages/features/night_mode/night_mode.yaml
+  # LED ring follows the AQI colour (LED Ring: Air Quality Colour switch).
+  air_ring: !include packages/features/air_ring/air_ring.yaml
+  # Device page: keep last so it is the last page.
+  device_page: !include packages/features/device_page/device_page.yaml

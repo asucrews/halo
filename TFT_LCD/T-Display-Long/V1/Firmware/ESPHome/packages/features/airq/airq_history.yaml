@@ -134,7 +134,7 @@ script:
           then:
             - lambda: |-
                 const uint16_t BATCH_SIZE = 100;
-                const uint8_t NS = 15;
+                const uint8_t NS = 16;
                 const uint16_t BUF_SIZE = id(aqi_history_buf_size);
                 const uint16_t count = id(aqi_history_count);
                 const uint16_t batch_count = count < BATCH_SIZE ? count : BATCH_SIZE;
@@ -153,11 +153,11 @@ script:
                   snprintf(entry, sizeof(entry),
                     "{\"ts\":%lu,\"q\":%.0f,\"c2\":%.0f,\"n2\":%.2f,\"co\":%.2f,\"h2\":%.2f,"
                     "\"c4\":%.2f,\"et\":%.2f,\"n3\":%.2f,\"p1\":%.1f,\"p25\":%.1f,\"p4\":%.1f,\"p10\":%.1f,"
-                    "\"tm\":%.1f,\"vc\":%.0f,\"rh\":%.0f}",
+                    "\"tm\":%.1f,\"vc\":%.0f,\"rh\":%.0f,\"nx\":%.0f}",
                     (unsigned long)ts,
                     vf(vs[0]), vf(vs[1]), vf(vs[2]), vf(vs[3]), vf(vs[4]),
                     vf(vs[5]), vf(vs[6]), vf(vs[7]), vf(vs[8]), vf(vs[9]), vf(vs[10]), vf(vs[11]),
-                    vf(vs[12]), vf(vs[13]), vf(vs[14]));
+                    vf(vs[12]), vf(vs[13]), vf(vs[14]), vf(vs[15]));
                   json += entry;
                   if (i < batch_count - 1) json += ',';
                 }
@@ -246,7 +246,7 @@ interval:
           }
 
           const uint16_t BUF_SIZE = needed_size;
-          const uint8_t NS = 15;
+          const uint8_t NS = 16;
 
           if (id(aqi_history_values) == nullptr) {
             id(aqi_history_values) = (float*)heap_caps_malloc((size_t)BUF_SIZE * NS * sizeof(float), MALLOC_CAP_SPIRAM);
@@ -280,6 +280,7 @@ interval:
           vs[12] = safe(id(sen55_temperature).state);
           vs[13] = safe(id(sen55_voc).state);
           vs[14] = safe(id(sen55_humidity).state);
+          vs[15] = safe(id(sen55_nox).state);
           id(aqi_history_timestamps)[head] = sample_ts;
           id(aqi_history_head) = (head + 1) % BUF_SIZE;
           if (id(aqi_history_count) < BUF_SIZE) id(aqi_history_count)++;
