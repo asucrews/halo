@@ -105,13 +105,14 @@ or C2H5OH row (Gases page) to open an editor with − / + buttons. Tap outside
 the panel or press Done to close. These are the same offsets as the HA number
 entities.
 
-**Temperature and humidity.** The SEN55 and BME280 both sit inside the case
-and read a few degrees above the room. The main **Temperature** and
-**Humidity** entities (and the screen) combine them: the two temperatures are
-averaged and **Temperature Offset** (default 2.3 °C) is subtracted; humidity
-is recalculated at that corrected temperature from the water vapour each
-sensor measures, then **Humidity Offset** is applied. The raw SEN55 / BME280
-readings stay available as diagnostic entities. To calibrate against a room
+**Temperature and humidity.** The SEN55, BME280 and SCD40 all sit inside the
+case and read a few degrees above the room. The main **Temperature** and
+**Humidity** entities (and the screen) combine them: the median of the three
+temperatures is taken (one sensor that is off or missing is ignored) and
+**Temperature Offset** (default 2.3 °C) is subtracted; humidity is
+recalculated at that corrected temperature from the median water vapour the
+sensors measure, then **Humidity Offset** is applied. The raw SEN55 / BME280 /
+SCD40 readings stay available as diagnostic entities. To calibrate against a room
 sensor you trust, call the device's `calibrate_temperature` action with the
 actual temperature (in the Display Temperature Unit, °F by default) and
 `calibrate_humidity` with the actual %. Holding the TEMP / RH rows adjusts the

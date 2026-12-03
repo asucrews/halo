@@ -1,7 +1,7 @@
 #Define Project
 substitutions:
   name: halo
-  version: "26.12.3.2"
+  version: "26.12.3.3"
   device_description: ${name} - v${version}.
   # Display status colours (0xRRGGBB) shared by the sensor label lambdas.
   c_good: "0x00FF00"
@@ -706,6 +706,20 @@ sensor:
 
   - platform: scd4x
     id: scd40
+    # Report raw temperature like the SEN55 and BME280 (the default 4 °C
+    # offset only affects the SCD40's own T/RH outputs, not CO2); the room
+    # Temperature entity applies one shared offset.
+    temperature_offset: 0°C
+    temperature:
+      name: "SCD40 Temperature"
+      id: scd40_temperature
+      accuracy_decimals: 1
+      entity_category: "diagnostic"
+    humidity:
+      name: "SCD40 Humidity"
+      id: scd40_humidity
+      accuracy_decimals: 0
+      entity_category: "diagnostic"
     co2:
       name: "CO2"
       id: "co2"
@@ -845,12 +859,13 @@ sensor:
     i2c_id: lily_i2c
     address: 0x75
 
-  # Room temperature / humidity from both on-board sensors.
-  # The SEN55 and BME280 sit inside the case and read a few degrees above the
-  # room (ESP32, display and ring heat). Their temperatures are averaged and
+  # Room temperature / humidity from the three on-board sensors.
+  # The SEN55, BME280 and SCD40 sit inside the case and read a few degrees
+  # above the room (ESP32, display and ring heat). The median temperature is
+  # taken (so one sensor that is off or missing is ignored) and
   # "Temperature Offset" is subtracted. Humidity is corrected physically: the
   # water vapour each sensor measures is converted to relative humidity at the
-  # corrected room temperature (Magnus formula), then "Humidity Offset" is
+  # corrected room temperature (Magnus formula, median across sensors), then "Humidity Offset" is
   # applied. Calibrate against a trusted room sensor with the
   # calibrate_temperature / calibrate_humidity actions.
   - platform: template
@@ -862,11 +877,14 @@ sensor:
     accuracy_decimals: 1
     update_interval: 10s
     lambda: |-
-      float sum = 0; int n = 0;
-      for (float t : {id(sen55_temperature).state, id(bme280_temperature).state})
-        if (!std::isnan(t)) { sum += t; n++; }
+      // Median of the available sensors (mean of two, or the only one).
+      float v[3]; int n = 0;
+      for (float t : {id(sen55_temperature).state, id(bme280_temperature).state, id(scd40_temperature).state})
+        if (!std::isnan(t)) v[n++] = t;
       if (n == 0) return NAN;
-      return sum / n - id(room_temperature_offset).state;
+      std::sort(v, v + n);
+      float mid = (n % 2) ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0f;
+      return mid - id(room_temperature_offset).state;
     on_value:
       then:
         - if:
@@ -914,18 +932,24 @@ sensor:
     lambda: |-
       // Saturation vapour pressure (hPa), Magnus formula.
       auto es = [](float t) { return 6.112f * expf(17.62f * t / (243.12f + t)); };
-      const float pairs[2][2] = {{id(sen55_temperature).state, id(sen55_humidity).state},
-                                 {id(bme280_temperature).state, id(bme280_humidity).state}};
-      float tsum = 0, esum = 0; int n = 0;
+      auto median = [](float *v, int n) {
+        std::sort(v, v + n);
+        return (n % 2) ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0f;
+      };
+      const float pairs[3][2] = {{id(sen55_temperature).state, id(sen55_humidity).state},
+                                 {id(bme280_temperature).state, id(bme280_humidity).state},
+                                 {id(scd40_temperature).state, id(scd40_humidity).state}};
+      // Each sensor's actual water vapour pressure, and its temperature.
+      float t[3], e[3]; int n = 0;
       for (auto &p : pairs) {
         if (std::isnan(p[0]) || std::isnan(p[1])) continue;
-        tsum += p[0];
-        esum += p[1] / 100.0f * es(p[0]);  // actual vapour pressure
+        t[n] = p[0];
+        e[n] = p[1] / 100.0f * es(p[0]);
         n++;
       }
       if (n == 0) return NAN;
-      float room_t = tsum / n - id(room_temperature_offset).state;
-      float rh = 100.0f * (esum / n) / es(room_t) - id(room_humidity_offset).state;
+      float room_t = median(t, n) - id(room_temperature_offset).state;
+      float rh = 100.0f * median(e, n) / es(room_t) - id(room_humidity_offset).state;
       return std::clamp(rh, 0.0f, 100.0f);
     on_value:
       then:
