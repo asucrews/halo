@@ -267,10 +267,18 @@ touchscreen:
     display: lily_display
     i2c_id: touch_i2c
     interrupt_pin: GPIO11
+    # The AXS15231 pulses its IRQ line when a new point is ready but not when
+    # the finger lifts, so without a timeout the touch never releases and LVGL
+    # never sees a click. While touched, re-read every 100 ms; an empty read
+    # is the release.
+    touch_timeout: 100ms
+    # The controller's X runs along the 640 px glass starting at the bottom,
+    # and its Y runs across the 180 px width (same mapping as the PlatformIO
+    # LVGL firmware for this board: x = rawY, y = 639 - rawX).
     transform:
+      swap_xy: true
       mirror_x: false
-      mirror_y: false
-      swap_xy: false
+      mirror_y: true
     on_touch:
       - lambda: |-
             id(last_touch_time) = millis();
