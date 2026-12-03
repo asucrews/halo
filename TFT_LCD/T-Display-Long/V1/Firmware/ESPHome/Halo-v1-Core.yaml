@@ -1,7 +1,7 @@
 #Define Project
 substitutions:
   name: halo
-  version: "26.7.25.2"
+  version: "26.12.3.1"
   device_description: ${name} - v${version}.
   # Display status colours (0xRRGGBB) shared by the sensor label lambdas.
   c_good: "0x00FF00"
