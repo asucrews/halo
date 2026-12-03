@@ -6,7 +6,7 @@
 #   - touchdbg down / move / up : every point the driver hands to LVGL
 #     (lily_touch on_update/on_release in Halo-v1-Core.yaml).
 #   - touchdbg tap : LVGL registered a click on a page (page_tap).
-# Remove this package from Halo-v1.yaml once touch works.
+# Enable it from the packages list in Halo-v1.yaml when needed.
 
 logger:
   level: DEBUG

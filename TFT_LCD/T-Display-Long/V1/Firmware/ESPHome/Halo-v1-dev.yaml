@@ -60,8 +60,9 @@ packages:
   # Device page: keep last so it is the last page.
   device_page: !include packages/features/device_page/device_page.yaml
 
-  # Temporary: logs every touch ("touchdbg" tag). Remove once touch works.
-  touch_debug: !include packages/debug/touch_debug.yaml
+  # Touch debugging: uncomment to raise the log level to DEBUG and see every
+  # touch ("touchdbg" tag) and the touch chip info.
+  # touch_debug: !include packages/debug/touch_debug.yaml
 
 time:
   - platform: homeassistant
