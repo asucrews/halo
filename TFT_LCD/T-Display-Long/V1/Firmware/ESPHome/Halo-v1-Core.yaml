@@ -288,6 +288,17 @@ touchscreen:
             touch.x_raw,
             touch.y_raw
             );
+    # Every point the driver passes to LVGL (tag "touchdbg", only while touched).
+    on_update:
+      - lambda: |-
+          for (auto &t : touches)
+            ESP_LOGI("touchdbg", "%s id=%d x=%d y=%d raw=(%d,%d) state=0x%02X",
+                     (t.state & touchscreen::STATE_RELEASING) ? "up  " :
+                     (t.state & touchscreen::STATE_PRESSED) ? "down" : "move",
+                     t.id, t.x, t.y, t.x_raw, t.y_raw, t.state);
+    on_release:
+      - lambda: |-
+          ESP_LOGI("touchdbg", "up (released)");
 
 web_server:
   port: 80

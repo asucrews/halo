@@ -1,0 +1,51 @@
+# Touch debugging: raw reads of the touch controller, logged at INFO under the
+# "touchdbg" tag next to the driver's own touch log lines:
+#   - raw  : the touch controller's 8 bytes, read directly over I2C every
+#            50 ms, whenever they change (or an I2C error). Shows whether the
+#            chip answers and reports a finger at all, independent of the
+#            ESPHome touchscreen driver.
+#   (always on, from Halo-v1-Core.yaml / page_rotation.yaml)
+#   - down / move / up : what the touchscreen driver passes to LVGL.
+#   - tap  : LVGL registered a click on a page (page_tap ran).
+# Toggle with the "Touch Debug" switch (config). Remove this package from
+# Halo-v1.yaml once touch works.
+
+switch:
+  - platform: template
+    name: "Touch Debug"
+    id: touch_debug
+    icon: mdi:gesture-tap
+    entity_category: "config"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+interval:
+  - interval: 50ms
+    then:
+      - lambda: |-
+          if (!id(touch_debug).state) return;
+          static const uint8_t cmd[11] = {0xB5, 0xAB, 0xA5, 0x5A, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00};
+          static uint8_t last[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+          static int last_err = -1;
+          uint8_t d[8]{};
+          auto *tp = id(lily_touch);
+          int err = (int) tp->write(cmd, sizeof(cmd));
+          if (err == 0) err = (int) tp->read(d, sizeof(d));
+          if (err != 0) {
+            if (err != last_err) {
+              ESP_LOGW("touchdbg", "raw I2C error %d (addr 0x%02X)", err, tp->get_i2c_address());
+            }
+            last_err = err;
+            return;
+          }
+          if (last_err != 0) {
+            ESP_LOGI("touchdbg", "raw I2C OK (addr 0x%02X)", tp->get_i2c_address());
+          }
+          last_err = 0;
+          if (memcmp(d, last, sizeof(d)) == 0) return;
+          memcpy(last, d, sizeof(d));
+          int rx = ((d[2] & 0x0F) << 8) | d[3];
+          int ry = ((d[4] & 0x0F) << 8) | d[5];
+          ESP_LOGI("touchdbg", "raw %02X %02X %02X %02X %02X %02X %02X %02X  points=%d rawX=%d rawY=%d%s",
+                   d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[1], rx, ry,
+                   (d[0] != 0 || d[1] == 0) ? "  (no touch)" : "");

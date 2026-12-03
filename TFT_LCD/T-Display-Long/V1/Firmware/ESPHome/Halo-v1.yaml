@@ -78,3 +78,6 @@ packages:
   air_ring: !include packages/features/air_ring/air_ring.yaml
   # Device page: keep last so it is the last page.
   device_page: !include packages/features/device_page/device_page.yaml
+
+  # Temporary: logs every touch ("touchdbg" tag). Remove once touch works.
+  touch_debug: !include packages/debug/touch_debug.yaml

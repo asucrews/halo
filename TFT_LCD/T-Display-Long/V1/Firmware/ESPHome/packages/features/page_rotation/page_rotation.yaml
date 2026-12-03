@@ -94,6 +94,8 @@ script:
   # Tap on empty screen space (each page's lowest widget calls this).
   - id: page_tap
     then:
+      - lambda: |-
+          ESP_LOGI("touchdbg", "tap -> LVGL click, next page");
       - lambda: "id(last_auto_rotation_time) = millis();"
       - lvgl.page.next:
 
