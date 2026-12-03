@@ -4,9 +4,6 @@ esphome:
   platformio_options:
     upload_speed: 921600
     build_unflags: -Werror=all
-    board_build.flash_mode: dio
-    board_build.f_flash: 80000000L
-    board_build.f_cpu: 240000000L
 
   min_version: 2026.7.2
 
@@ -34,6 +31,11 @@ wifi:
 
 improv_serial:
 
+# improv_serial needs a serial logger. esphome_core.yaml sets baud_rate: 0
+# for release builds; the dev profile turns serial logging back on.
+logger:
+  baud_rate: 115200
+
 web_server:
   version: 3
 
@@ -50,6 +52,7 @@ packages:
   page_rotation: !include packages/features/page_rotation/page_rotation.yaml
   # Skip http OTA channel in local dev to avoid dual update sources.
   core: !include Halo-v1-Core.yaml
+  weather: !include packages/features/weather/weather_ha.yaml
 
 time:
   - platform: homeassistant

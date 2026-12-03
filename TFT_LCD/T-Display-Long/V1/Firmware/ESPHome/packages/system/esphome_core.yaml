@@ -28,7 +28,6 @@ esp32:
   framework:
     type: esp-idf
     advanced:
-      enable_idf_experimental_features: true
       loop_task_stack_size: 24576
     sdkconfig_options:
       # Prefer PSRAM for larger heap allocations (LVGL, TLS, HTTP).

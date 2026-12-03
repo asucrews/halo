@@ -13,10 +13,6 @@ globals:
     type: bool
     restore_value: yes
     initial_value: "true"
-  - id: page_rotation_AirQ_order
-    type: int
-    restore_value: yes
-    initial_value: "1"
 
 esphome:
   on_boot:

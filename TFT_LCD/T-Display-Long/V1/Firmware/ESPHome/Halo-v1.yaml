@@ -4,10 +4,6 @@ esphome:
   name_add_mac_suffix: true
   platformio_options:
     upload_speed: 921600
-    board_build.flash_mode: qio
-    board_build.psram_type: opi
-    board_build.f_flash: 80000000L
-    board_build.f_cpu: 240000000L
 
   # model: sen55 and related packages require 2026.7.2+
   min_version: 2026.7.2
@@ -62,10 +58,17 @@ packages:
 
   airq_history: !include packages/features/airq/airq_history.yaml
   page_rotation: !include packages/features/page_rotation/page_rotation.yaml
-  ota_channel: !include packages/features/ota/ota_channel.yaml
+  # Off: its update manifests point at the upstream repo's GitHub Pages
+  # (yashmulgaonkar.github.io), which would replace this fork's firmware.
+  # Update from the ESPHome dashboard instead, or repoint the manifest
+  # substitutions in ota_channel.yaml at your own published builds.
+  # ota_channel: !include packages/features/ota/ota_channel.yaml
 
   # Optional (off by default):
-  # weather: !include packages/features/weather/weather_ha.yaml
   # wireguard: !include packages/features/wireguard/wireguard.yaml
 
   core: !include Halo-v1-Core.yaml
+
+  # Weather page. Must come after core so the AirQ page stays first.
+  # Set substitutions.weather_entity_id in your device YAML (default weather.forecast_home).
+  weather: !include packages/features/weather/weather_ha.yaml

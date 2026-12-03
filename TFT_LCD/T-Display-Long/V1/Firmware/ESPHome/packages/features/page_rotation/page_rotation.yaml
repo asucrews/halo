@@ -1,12 +1,14 @@
-# Page rotation controls for multi-page UX.
-# Stock HALO currently has main_page (AirQ). Controls are HA-ready for
-# additional pages (clock/weather/wifi) as they are added.
+# Page rotation for the LVGL pages (AirQ main_page, plus weather_page when the
+# weather package is included).
+#
+# - "Auto Page Rotation" switches pages every "Auto Page Rotation Interval".
+# - Tapping the screen goes to the next page; rotation then waits a full
+#   interval after the last touch before moving on.
+# - Each page has a "Page Rotation: <page>" switch. A page that is switched off
+#   is skipped by both auto rotation and taps (LVGL page `skip`).
+# Pages rotate in the order they are defined in YAML (main_page first).
 
 globals:
-  - id: current_page_name
-    type: std::string
-    restore_value: no
-    initial_value: '"airq"'
   - id: auto_page_rotation_enabled
     type: bool
     restore_value: yes
@@ -40,20 +42,6 @@ number:
     mode: box
     on_value:
       - lambda: "id(auto_page_rotation_interval) = (int)x;"
-  - platform: template
-    name: "Page Order: AirQ Page"
-    id: page_order_AirQ
-    icon: mdi:numeric
-    restore_value: true
-    initial_value: 1
-    min_value: 1
-    max_value: 8
-    entity_category: "config"
-    optimistic: true
-    step: 1
-    mode: box
-    on_value:
-      - lambda: "id(page_rotation_AirQ_order) = (int)x;"
 
 switch:
   - platform: template
@@ -77,24 +65,31 @@ switch:
     optimistic: true
     entity_category: "config"
     on_turn_on:
-      - lambda: "id(page_rotation_AirQ_enabled) = true;"
+      - lambda: "id(page_rotation_AirQ_enabled) = true; id(main_page)->skip = false;"
     on_turn_off:
-      - lambda: "id(page_rotation_AirQ_enabled) = false;"
+      - lambda: "id(page_rotation_AirQ_enabled) = false; id(main_page)->skip = true;"
+
+touchscreen:
+  - id: !extend lily_touch
+    on_release:
+      - lvgl.page.next:
+      - lambda: "id(last_auto_rotation_time) = millis();"
 
 interval:
-  # With a single LVGL page this is a no-op placeholder that keeps the
-  # rotation timer warm for future multi-page packages.
   - interval: 1s
     then:
-      - lambda: |-
-          if (!id(boot_complete) || !id(auto_page_rotation_enabled)) return;
-          if (!id(page_rotation_AirQ_enabled)) return;
-          unsigned long now = millis();
-          unsigned long interval_ms = (unsigned long)id(auto_page_rotation_interval) * 1000UL;
-          if ((now - id(last_auto_rotation_time)) < interval_ms) return;
-          id(last_auto_rotation_time) = now;
-          id(current_page_name) = "airq";
-          lv_obj_t *scr = lv_scr_act();
-          if (scr != NULL) {
-            lv_obj_invalidate(scr);
-          }
+      - if:
+          condition:
+            lambda: |-
+              // Keep the page's rotation skip flag in sync with the restored switch.
+              id(main_page)->skip = !id(page_rotation_AirQ_enabled);
+              if (!id(boot_complete) || !id(auto_page_rotation_enabled)) return false;
+              unsigned long now = millis();
+              unsigned long interval_ms = (unsigned long)id(auto_page_rotation_interval) * 1000UL;
+              if ((now - id(last_auto_rotation_time)) < interval_ms) return false;
+              if ((now - id(last_touch_time)) < interval_ms) return false;
+              id(last_auto_rotation_time) = now;
+              return true;
+          then:
+            # No animation: a full-screen slide costs many QSPI redraws.
+            - lvgl.page.next:

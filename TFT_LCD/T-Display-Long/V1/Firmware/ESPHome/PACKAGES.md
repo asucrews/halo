@@ -48,8 +48,9 @@ packages:
       - TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/packages/features/ble/ble_stub.yaml
       - TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/packages/features/airq/airq_history.yaml
       - TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/packages/features/page_rotation/page_rotation.yaml
-      - TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/packages/features/ota/ota_channel.yaml
       - TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/Halo-v1-Core.yaml
+      # Weather page: list after Halo-v1-Core.yaml so the AirQ page stays first.
+      - TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/packages/features/weather/weather_ha.yaml
 ```
 
 Do **not** add `Halo-v1.yaml` to that `files:` list.
@@ -70,9 +71,38 @@ packages/
   features/ble/{ble_improv,ble_stub}.yaml
   features/airq/airq_history.yaml
   features/page_rotation/page_rotation.yaml
-  features/ota/ota_channel.yaml
-  features/weather/weather_ha.yaml      # optional
+  features/ota/ota_channel.yaml         # optional (see above)
+  features/weather/weather_ha.yaml      # weather page (on by default)
   features/wireguard/wireguard.yaml     # optional
 ```
+
+## Pages and weather
+
+The display has an AirQ page and, with `weather_ha.yaml`, a weather page
+(condition, temperature, humidity, wind) read from a Home Assistant weather
+entity. Set the entity in your device YAML:
+
+```yaml
+substitutions:
+  weather_entity_id: weather.forecast_home   # default; change to your entity
+```
+
+The clock, Wi-Fi icon and logo stay at the top of every page.
+
+- Tap the screen to go to the next page.
+- **Auto Page Rotation** switches pages every **Auto Page Rotation Interval**
+  seconds, waiting a full interval after the last tap.
+- **Page Rotation: AirQ Page** / **Page Rotation: Weather Page** take a page
+  out of both rotation and tapping.
+
+The weather temperature uses the same **Display Temperature Unit** as the AirQ
+page, whatever unit the weather entity reports.
+
+## OTA update channel
+
+`ota_channel.yaml` is not included by default: its manifests point at the
+upstream project's GitHub Pages builds, which would replace this firmware.
+Update from the ESPHome dashboard, or point `ota_stable_manifest` /
+`ota_beta_manifest` at your own published builds before including it.
 
 Calibration: [`CALIBRATION.md`](CALIBRATION.md).

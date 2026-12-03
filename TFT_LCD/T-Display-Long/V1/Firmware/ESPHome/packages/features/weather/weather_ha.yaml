@@ -1,20 +1,217 @@
-# Optional Home Assistant weather sensors (comment-toggle in Halo-v1.yaml).
-# Requires substitutions weather_entity_id (and optionally current_temp_sensor).
-# Does not pull the large modular forecast UI; keep flash-and-go light.
+# Weather page from a Home Assistant weather entity.
+#
+# Adds an LVGL weather_page (condition, temperature, humidity, wind) that the
+# page_rotation package rotates to, and a "Page Rotation: Weather Page" switch.
+# Include it AFTER Halo-v1-Core.yaml so the AirQ page stays first.
+#
+# Set your entity in the device YAML, e.g.:
+#   substitutions:
+#     weather_entity_id: weather.forecast_home
+# (weather.forecast_home is the default entity created by HA's Met.no setup.)
+#
+# The HA sensors here are internal: they only feed the display and are not
+# re-published back to Home Assistant.
 
 substitutions:
-  weather_entity_id: "weather.home"
+  weather_entity_id: "weather.forecast_home"
+
+globals:
+  - id: page_rotation_weather_enabled
+    type: bool
+    restore_value: yes
+    initial_value: "true"
 
 sensor:
   - platform: homeassistant
     id: ha_weather_temperature
     entity_id: ${weather_entity_id}
     attribute: temperature
-    name: "HA Weather Temperature"
-    unit_of_measurement: "°C"
+    internal: true
+    on_value:
+      - script.execute: weather_update_temperature
+  - platform: homeassistant
+    id: ha_weather_humidity
+    entity_id: ${weather_entity_id}
+    attribute: humidity
+    internal: true
+    on_value:
+      - lvgl.label.update:
+          id: weather_humidity_value
+          text: !lambda |-
+            static char buffer[12];
+            snprintf(buffer, sizeof(buffer), "%d%%", (int) x);
+            return buffer;
+  - platform: homeassistant
+    id: ha_weather_wind_speed
+    entity_id: ${weather_entity_id}
+    attribute: wind_speed
+    internal: true
+    on_value:
+      - script.execute: weather_update_wind
 
 text_sensor:
   - platform: homeassistant
     id: ha_weather_state
     entity_id: ${weather_entity_id}
-    name: "HA Weather Condition"
+    internal: true
+    on_value:
+      - lvgl.label.update:
+          id: weather_condition_value
+          text: !lambda |-
+            static const struct { const char *key; const char *label; } names[] = {
+              {"clear-night", "Clear"},         {"cloudy", "Cloudy"},
+              {"exceptional", "Exceptional"},   {"fog", "Fog"},
+              {"hail", "Hail"},                 {"lightning", "Lightning"},
+              {"lightning-rainy", "Storms"},    {"partlycloudy", "Partly\nCloudy"},
+              {"pouring", "Pouring"},           {"rainy", "Rain"},
+              {"snowy", "Snow"},                {"snowy-rainy", "Sleet"},
+              {"sunny", "Sunny"},               {"windy", "Windy"},
+              {"windy-variant", "Windy"},
+            };
+            for (const auto &n : names)
+              if (x == n.key) return n.label;
+            if (x.empty() || x == "unavailable" || x == "unknown") return "--";
+            return x;
+  - platform: homeassistant
+    id: ha_weather_temperature_unit
+    entity_id: ${weather_entity_id}
+    attribute: temperature_unit
+    internal: true
+    on_value:
+      - script.execute: weather_update_temperature
+  - platform: homeassistant
+    id: ha_weather_wind_speed_unit
+    entity_id: ${weather_entity_id}
+    attribute: wind_speed_unit
+    internal: true
+    on_value:
+      - script.execute: weather_update_wind
+
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          // Keep the page's rotation skip flag in sync with the restored switch.
+          id(weather_page)->skip = !id(page_rotation_weather_enabled);
+      # Redraw the temperature when "Display Temperature Unit" changes.
+      - if:
+          condition:
+            lambda: |-
+              static std::string last_unit;
+              auto unit = id(display_temperature_unit).current_option();
+              if (unit == last_unit) return false;
+              last_unit = unit;
+              return true;
+          then:
+            - script.execute: weather_update_temperature
+
+script:
+  # Shown in the same unit as the AirQ page ("Display Temperature Unit"),
+  # converting from whatever unit the HA weather entity reports.
+  - id: weather_update_temperature
+    then:
+      - lvgl.label.update:
+          id: weather_temperature_value
+          text: !lambda |-
+            float t = id(ha_weather_temperature).state;
+            if (std::isnan(t)) return "--";
+            float c = t;
+            if (id(ha_weather_temperature_unit).state.find('F') != std::string::npos)
+              c = (t - 32.0f) * 5.0f / 9.0f;
+            auto unit = id(display_temperature_unit).current_option();
+            static char buffer[16];
+            if (unit == "Fahrenheit")
+              snprintf(buffer, sizeof(buffer), "%.0f°F", c * 9.0f / 5.0f + 32.0f);
+            else if (unit == "Kelvin")
+              snprintf(buffer, sizeof(buffer), "%.0fK", c + 273.15f);
+            else
+              snprintf(buffer, sizeof(buffer), "%.0f°C", c);
+            return buffer;
+  - id: weather_update_wind
+    then:
+      - lvgl.label.update:
+          id: weather_wind_value
+          text: !lambda |-
+            float w = id(ha_weather_wind_speed).state;
+            if (std::isnan(w)) return "--";
+            static char buffer[20];
+            snprintf(buffer, sizeof(buffer), "%.0f %s", w, id(ha_weather_wind_speed_unit).state.c_str());
+            return buffer;
+
+switch:
+  - platform: template
+    name: "Page Rotation: Weather Page"
+    id: page_rotation_weather_switch
+    icon: mdi:weather-partly-cloudy
+    restore_mode: RESTORE_DEFAULT_ON
+    optimistic: true
+    entity_category: "config"
+    on_turn_on:
+      - lambda: "id(page_rotation_weather_enabled) = true; id(weather_page)->skip = false;"
+    on_turn_off:
+      - lambda: "id(page_rotation_weather_enabled) = false; id(weather_page)->skip = true;"
+
+lvgl:
+  pages:
+    - id: weather_page
+      bg_color: my_black
+      scrollbar_mode: "OFF"
+      widgets:
+        - obj:
+            x: 0
+            y: 24
+            width: 180
+            height: 42
+            bg_color: my_blue
+            border_width: 0
+        - label:
+            align: TOP_MID
+            y: 30
+            text_font: montserrat_28
+            text_color: my_white
+            text: "WEATHER"
+        - label:
+            id: weather_condition_value
+            align: TOP_MID
+            y: 110
+            width: 176
+            text_align: CENTER
+            long_mode: WRAP
+            text_font: montserrat_28
+            text_color: my_white
+            text: "--"
+        - label:
+            id: weather_temperature_value
+            align: TOP_MID
+            y: 220
+            text_font: montserrat_48
+            text_color: my_white
+            text: "--"
+        - label:
+            align: TOP_LEFT
+            x: 2
+            y: 340
+            text_font: montserrat_14
+            text_color: my_white
+            text: "HUMIDITY:"
+        - label:
+            id: weather_humidity_value
+            align: TOP_MID
+            y: 360
+            text_font: montserrat_28
+            text_color: my_white
+            text: "--"
+        - label:
+            align: TOP_LEFT
+            x: 2
+            y: 430
+            text_font: montserrat_14
+            text_color: my_white
+            text: "WIND:"
+        - label:
+            id: weather_wind_value
+            align: TOP_MID
+            y: 450
+            text_font: montserrat_28
+            text_color: my_white
+            text: "--"
