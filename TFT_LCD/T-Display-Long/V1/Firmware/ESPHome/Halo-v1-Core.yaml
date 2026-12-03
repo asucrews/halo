@@ -262,22 +262,23 @@ display:
     auto_clear_enabled: false
 
 touchscreen:
-  - platform: axs15231
+  # This board revision has a Hynitron CST3530 touch controller at 0x58 (the
+  # newer LilyGO T-Display-S3-Long; older boards used the panel's AXS15231 at
+  # 0x3B). Driver: repo-root components/cst3530, from LilyGO's
+  # T-Display-S3-Long-cst3530 branch (hyn_driver_for_esp32).
+  - platform: cst3530
     id: lily_touch
     display: lily_display
     i2c_id: touch_i2c
-    # Poll the controller instead of waiting on its IRQ (GPIO11). The IRQ only
-    # pulses when a new point is ready, never on lift, and it was not reliably
-    # seen, so touches were missed. Polling every 50 ms also reports the lift
-    # (an empty read), which LVGL needs to register a click.
+    reset_pin: GPIO2
+    # Polled every 50 ms; an empty or lifted report releases the touch, which
+    # LVGL needs to register a click. (IRQ is GPIO11 if ever needed.)
     update_interval: 50ms
-    # The controller's X runs along the 640 px glass starting at the bottom,
-    # and its Y runs across the 180 px width (same mapping as the PlatformIO
-    # LVGL firmware for this board: x = rawY, y = 639 - rawX).
+    # Reports native portrait coordinates (180 x 640), like the panel.
     transform:
-      swap_xy: true
+      swap_xy: false
       mirror_x: false
-      mirror_y: true
+      mirror_y: false
     on_touch:
       - lambda: |-
             id(last_touch_time) = millis();

@@ -1,19 +1,13 @@
-# Touch debugging: raw reads of the touch controller, logged at INFO under the
-# "touchdbg" tag next to the driver's own touch log lines:
-#   - raw  : the touch controller's 8 bytes, read directly over I2C every
-#            50 ms, whenever they change (or an I2C error). Shows whether the
-#            chip answers and reports a finger at all, independent of the
-#            ESPHome touchscreen driver.
-#   (always on, from Halo-v1-Core.yaml / page_rotation.yaml)
-#   - down / move / up : what the touchscreen driver passes to LVGL.
-#   - tap  : LVGL registered a click on a page (page_tap ran).
-# Toggle with the "Touch Debug" switch (config). Remove this package from
-# Halo-v1.yaml once touch works.
+# Touch debugging. The base logger level is WARN, which compiles out INFO and
+# the boot config dump (incl. the I2C bus scan and the touch chip info). This
+# raises it to DEBUG; the chattiest tags stay at INFO. With it you get:
+#   - "CST3530 Touchscreen:" config (chip type, firmware, resolution), re-sent
+#     when a log client connects.
+#   - touchdbg down / move / up : every point the driver hands to LVGL
+#     (lily_touch on_update/on_release in Halo-v1-Core.yaml).
+#   - touchdbg tap : LVGL registered a click on a page (page_tap).
+# Remove this package from Halo-v1.yaml once touch works.
 
-# The base logger level is WARN, which compiles out INFO and the boot config
-# dump (incl. the I2C bus scan). Raise it while debugging: DEBUG includes the
-# component config (re-sent when a log client connects); the chattiest tags
-# stay at INFO.
 logger:
   level: DEBUG
   logs:
@@ -24,96 +18,3 @@ logger:
     number: INFO
     switch: INFO
     select: INFO
-
-globals:
-  - id: touch_dbg_reads
-    type: uint32_t
-    initial_value: "0"
-  - id: touch_dbg_errors
-    type: uint32_t
-    initial_value: "0"
-  - id: touch_dbg_points
-    type: uint32_t
-    initial_value: "0"
-  - id: touch_dbg_last_err
-    type: int
-    initial_value: "0"
-  - id: touch_dbg_last_bytes
-    type: uint8_t[8]
-
-switch:
-  - platform: template
-    name: "Touch Debug"
-    id: touch_debug
-    icon: mdi:gesture-tap
-    entity_category: "config"
-    optimistic: true
-    restore_mode: RESTORE_DEFAULT_ON
-
-interval:
-  - interval: 50ms
-    then:
-      - lambda: |-
-          if (!id(touch_debug).state) return;
-          static const uint8_t cmd[11] = {0xB5, 0xAB, 0xA5, 0x5A, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00};
-          static uint8_t last[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-          static int last_err = -1;
-          uint8_t d[8]{};
-          id(touch_dbg_reads)++;
-          auto *tp = id(lily_touch);
-          int err = (int) tp->write(cmd, sizeof(cmd));
-          if (err == 0) err = (int) tp->read(d, sizeof(d));
-          if (err != 0) {
-            if (err != last_err) {
-              ESP_LOGW("touchdbg", "raw I2C error %d (addr 0x%02X)", err, tp->get_i2c_address());
-            }
-            last_err = err;
-            id(touch_dbg_errors)++;
-            id(touch_dbg_last_err) = err;
-            return;
-          }
-          if (last_err != 0) {
-            ESP_LOGI("touchdbg", "raw I2C OK (addr 0x%02X)", tp->get_i2c_address());
-          }
-          last_err = 0;
-          memcpy(id(touch_dbg_last_bytes), d, sizeof(d));
-          if (d[0] == 0 && d[1] != 0) id(touch_dbg_points)++;
-          if (memcmp(d, last, sizeof(d)) == 0) return;
-          memcpy(last, d, sizeof(d));
-          int rx = ((d[2] & 0x0F) << 8) | d[3];
-          int ry = ((d[4] & 0x0F) << 8) | d[5];
-          ESP_LOGI("touchdbg", "raw %02X %02X %02X %02X %02X %02X %02X %02X  points=%d rawX=%d rawY=%d%s",
-                   d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[1], rx, ry,
-                   (d[0] != 0 || d[1] == 0) ? "  (no touch)" : "");
-
-  # Summary every 5 s, so the state shows even when nothing changes (and when
-  # the log client connected after the one-off "raw I2C OK/error" line).
-  - interval: 5s
-    then:
-      - lambda: |-
-          if (!id(touch_debug).state) return;
-          auto *b = id(touch_dbg_last_bytes);
-          ESP_LOGI("touchdbg", "summary @0x%02X: reads=%u errors=%u (last err %d) touch-reads=%u last=%02X %02X %02X %02X %02X %02X %02X %02X",
-                   id(lily_touch)->get_i2c_address(), (unsigned) id(touch_dbg_reads), (unsigned) id(touch_dbg_errors),
-                   id(touch_dbg_last_err), (unsigned) id(touch_dbg_points),
-                   b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
-
-  # The touch bus scan found 0x58 and 0x6A (SY6970 power chip), not 0x3B.
-  # Every 15 s, send the AXS15231 read command to each candidate address and
-  # log what comes back (the PlatformIO firmware also probes several).
-  - interval: 15s
-    then:
-      - lambda: |-
-          if (!id(touch_debug).state) return;
-          static const uint8_t cmd[11] = {0xB5, 0xAB, 0xA5, 0x5A, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00};
-          static const uint8_t addrs[] = {0x3B, 0x58, 0x3C, 0x5A, 0x15, 0x38};
-          auto *bus = id(touch_i2c);
-          for (uint8_t a : addrs) {
-            uint8_t d[8]{};
-            int w = (int) bus->write(a, cmd, sizeof(cmd));
-            int r = w == 0 ? (int) bus->read(a, d, sizeof(d)) : -1;
-            uint8_t p = 0;
-            int e = (int) bus->write(a, &p, 0);  // empty write, like the bus scan
-            ESP_LOGI("touchdbg", "probe 0x%02X: ack=%d write=%d read=%d  %02X %02X %02X %02X %02X %02X %02X %02X",
-                     a, e == 0, w, r, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
-          }

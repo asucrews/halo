@@ -12,7 +12,8 @@ List **either** the entry file **or** the leaf packages — never both.
 
 ## Home Assistant — preferred (leaf packages once)
 
-The NeoPixel driver lives at repo-root `components/ws2812_bitbang`.
+The NeoPixel driver (`components/ws2812_bitbang`) and the CST3530 touch
+driver (`components/cst3530`) live at the repo root.
 HA leaf installs must load it via `external_components` **before** the packages
 block (local `path:` only works for USB builds from this folder).
 
@@ -25,7 +26,7 @@ esphome:
 
 external_components:
   - source: github://yashmulgaonkar/halo@main
-    components: [ws2812_bitbang]
+    components: [ws2812_bitbang, cst3530]
 
 ota:
   - platform: esphome
@@ -65,7 +66,7 @@ Wi-Fi provisioning (Bluedroid can worsen LED flicker under heavy radio load).
 
 [`Halo-v1.yaml`](Halo-v1.yaml) and [`Halo-v1-dev.yaml`](Halo-v1-dev.yaml) use
 sibling `!include`s from this directory and a local `external_components` path
-to `components/ws2812_bitbang` at the repo root.
+to `components/` (ws2812_bitbang, cst3530) at the repo root.
 
 ```
 packages/

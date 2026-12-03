@@ -15,7 +15,7 @@ external_components:
   - source:
       type: local
       path: ../../../../../components
-    components: [ws2812_bitbang]
+    components: [ws2812_bitbang, cst3530]
 
 dashboard_import:
   package_import_url: github://yashmulgaonkar/halo/TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/Halo-v1.yaml@main
