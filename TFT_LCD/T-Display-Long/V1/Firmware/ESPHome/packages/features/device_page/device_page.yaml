@@ -19,14 +19,7 @@ lvgl:
       bg_color: my_black
       scrollbar_mode: "OFF"
       on_load:
-        # Arrived here from auto rotation: move straight on.
-        - if:
-            condition:
-              lambda: "return id(page_auto_advance);"
-            then:
-              - lvgl.page.next:
-            else:
-              - script.execute: device_page_refresh
+        - script.execute: device_page_refresh
       widgets:
         - obj:
             align: TOP_LEFT
@@ -112,9 +105,11 @@ script:
             return text;
 
 interval:
-  # Refresh while the device page is showing.
   - interval: 5s
     then:
+      # Tell page_rotation to pass over this screen.
+      - lambda: "id(no_auto_rotate_screen) = id(device_page)->obj;"
+      # Refresh while the device page is showing.
       - if:
           condition:
             lambda: "return lv_screen_active() == id(device_page)->obj;"

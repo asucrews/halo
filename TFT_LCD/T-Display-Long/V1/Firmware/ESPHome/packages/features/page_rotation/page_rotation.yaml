@@ -26,10 +26,11 @@ globals:
     type: unsigned long
     restore_value: no
     initial_value: "0"
-  - id: page_auto_advance
-    type: bool
+  # Screen auto rotation passes over (set by device_page.yaml).
+  - id: no_auto_rotate_screen
+    type: lv_obj_t *
     restore_value: no
-    initial_value: "false"
+    initial_value: "nullptr"
   - id: page_rotation_gases_enabled
     type: bool
     restore_value: yes
@@ -93,9 +94,7 @@ script:
   # Tap on empty screen space (each page's lowest widget calls this).
   - id: page_tap
     then:
-      - lambda: |-
-          id(page_auto_advance) = false;
-          id(last_auto_rotation_time) = millis();
+      - lambda: "id(last_auto_rotation_time) = millis();"
       - lvgl.page.next:
 
 interval:
@@ -114,10 +113,14 @@ interval:
               if ((now - id(last_auto_rotation_time)) < interval_ms) return false;
               if ((now - id(last_touch_time)) < interval_ms) return false;
               id(last_auto_rotation_time) = now;
-              // Pages that stay out of auto rotation (device page) check this
-              // in on_load and move on.
-              id(page_auto_advance) = true;
               return true;
           then:
-            # No animation: a full-screen slide costs many QSPI redraws.
-            - lvgl.page.next:
+            # Next page, passing over the screen that opts out of auto
+            # rotation (no_auto_rotate_screen: the device page).
+            # No animation: a full-screen slide costs many QSPI redraws, and
+            # an immediate load makes lv_screen_active() current right away.
+            - lambda: |-
+                auto *lv = id(lvgl_comp);
+                lv->show_next_page(LV_SCREEN_LOAD_ANIM_NONE, 0);
+                for (int i = 0; i < 8 && lv_screen_active() == id(no_auto_rotate_screen); i++)
+                  lv->show_next_page(LV_SCREEN_LOAD_ANIM_NONE, 0);
