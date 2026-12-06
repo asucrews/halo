@@ -52,6 +52,10 @@ globals:
   - id: wx_last_valid
     type: std::string
     restore_value: no
+  - id: wx_boot_done
+    type: bool
+    restore_value: no
+    initial_value: "false"
   - id: wx_temperature
     type: float
     restore_value: no
@@ -102,6 +106,7 @@ esphome:
               ent = "${weather_entity_id}";
               if (ent.rfind("weather.", 0) != 0 || ent.size() <= 8) {
                 ESP_LOGW("weather", "Fallback weather entity '%s' is invalid; skipping subscriptions", ent.c_str());
+                id(wx_boot_done) = true;
                 return;
               }
               id(weather_entity).publish_state(ent);
@@ -109,7 +114,10 @@ esphome:
             id(wx_boot_entity) = ent;
             id(wx_last_valid) = ent;
             #ifdef USE_API_HOMEASSISTANT_STATES
-            if (api::global_api_server == nullptr) return;
+            if (api::global_api_server == nullptr) {
+              id(wx_boot_done) = true;
+              return;
+            }
             ESP_LOGI("weather", "Subscribing to weather entity '%s'", ent.c_str());
             auto parse_attr = [](const char *attr, StringRef state) -> float {
               auto val = state.empty() ? optional<float>{} : parse_number<float>(state.c_str());
@@ -229,6 +237,7 @@ esphome:
                   }
                 });
             #endif
+            id(wx_boot_done) = true;
 
 font:
   # Subset of Material Design Icons (see fonts/README.md).
@@ -677,7 +686,7 @@ text:
       - lambda: |-
           if (x.rfind("weather.", 0) != 0 || x.size() <= 8) {
             ESP_LOGW("weather", "Ignoring invalid weather entity '%s' (must start with 'weather.')", x.c_str());
-            if (!id(wx_last_valid).empty()) {
+            if (id(wx_boot_done) && !id(wx_last_valid).empty()) {
               id(weather_entity).publish_state(id(wx_last_valid));
               // TemplateText::control() saves x right after set_action, so the invalid value stays
               // persisted for ~50 ms until wx_restore_last_valid restores wx_last_valid.
@@ -687,8 +696,8 @@ text:
           }
           id(wx_restore_last_valid)->stop();
           id(weather_entity).publish_state(x);
-          if (id(wx_boot_entity).empty()) {
-            // During setup (before on_boot -100 sets wx_boot_entity), e.g. from a select's
+          if (!id(wx_boot_done)) {
+            // During setup (before on_boot -100 sets wx_boot_done), e.g. from a select's
             // on_value during restore: accept without rebooting; on_boot reads the final state.
             return;
           }
