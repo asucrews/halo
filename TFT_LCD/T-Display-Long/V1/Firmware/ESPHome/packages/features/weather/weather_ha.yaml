@@ -86,6 +86,10 @@ globals:
     type: uint32_t
     restore_value: no
     initial_value: "0"
+  - id: wx_api_connected
+    type: bool
+    restore_value: no
+    initial_value: "false"
 
 esphome:
   on_boot:
@@ -281,6 +285,27 @@ interval:
       - lambda: |-
           // Keep the page's rotation skip flag in sync with the restored switch.
           id(weather_page)->skip = !id(page_rotation_weather_enabled);
+      # Invalidate forecast capabilities when the HA API connection drops so a
+      # reconnect waits for fresh supported_features (HA sends nothing if missing).
+      - if:
+          condition:
+            api.connected:
+              state_subscription_only: true
+          then:
+            - lambda: "id(wx_api_connected) = true;"
+          else:
+            - lambda: |-
+                if (!id(wx_api_connected)) return;
+                id(wx_api_connected) = false;
+                ESP_LOGD("weather", "HA API disconnected; clearing forecast");
+                id(wx_has_supported_features) = false;
+                id(wx_supported_features) = 0;
+                id(wx_fc_gen)++;
+                id(wx_fc_epoch).clear();
+                id(wx_fc_cond).clear();
+                id(wx_fc_hi).clear();
+                id(wx_fc_lo).clear();
+                id(weather_draw_forecast)->execute();
       # Redraw temperatures when "Display Temperature Unit" changes, and times
       # when "24h Clock Format" changes.
       - if:
@@ -305,6 +330,7 @@ interval:
           condition:
             and:
               - api.connected:
+                  state_subscription_only: true
               - lambda: |-
                   if (!id(wx_has_supported_features)) return false;
                   if ((id(wx_supported_features) & 5) == 0) return false;
@@ -585,7 +611,16 @@ script:
     then:
       - lambda: 'ESP_LOGI("weather", "Weather entity changed to ''%s'', rebooting...", id(weather_entity).state.c_str());'
       - delay: 1s
-      - lambda: "App.safe_reboot();"
+      - lambda: |-
+          // Cancel any queued rollback and re-save wx_last_valid before safe_reboot() flushes
+          // preferences, in case a late invalid write hit TemplateText::control() within 50 ms.
+          id(wx_restore_last_valid)->stop();
+          if (!id(wx_last_valid).empty()) {
+            auto call = id(weather_entity).make_call();
+            call.set_value(id(wx_last_valid));
+            call.perform();
+          }
+          App.safe_reboot();
 
   - id: wx_restore_last_valid
     mode: restart
