@@ -127,18 +127,50 @@ fine-tune on top. Restart the device in clean air to reset the reference.
 
 ### Weather
 
-Set the entity in your device YAML (default `weather.forecast_home`):
+Set the initial entity in your device YAML (default `weather.forecast_home`,
+used until changed in Home Assistant):
 
 ```yaml
 substitutions:
   weather_entity_id: weather.forecast_home
 ```
 
+You can change the entity at runtime in Home Assistant via the **Weather Entity**
+config text entity (values must start with `weather.`). Saving a different
+entity persists it and reboots the device to subscribe to the new entity.
+
+To pick between preset sources from a dropdown, add a template `select` in your
+device YAML that writes to `weather_entity` (adjust the entity IDs to match your
+Home Assistant instance):
+
+```yaml
+select:
+  - platform: template
+    name: "Weather Source"
+    id: weather_source
+    icon: mdi:weather-partly-cloudy
+    entity_category: "config"
+    optimistic: true
+    restore_value: true
+    options:
+      - "NWS"
+      - "Met.no"
+    initial_option: "NWS"
+    on_value:
+      - text.set:
+          id: weather_entity
+          value: !lambda |-
+            if (x == "Met.no") return "weather.forecast_home";
+            return "weather.example";
+```
+
 Temperatures use the **Display Temperature Unit**, whatever unit the weather
 entity reports. Sunrise/sunset come from HA's `sun.sun`. The forecast is read
-with the `weather.get_forecasts` action every 30 minutes, so the device needs
-**Allow the device to perform Home Assistant actions** turned on in the ESPHome
-integration (the AQI history package already needs it).
+every 30 minutes with the `weather.get_forecasts` action (using `daily`, or
+`twice_daily` folded into day high/low pairs based on the entity's
+`supported_features`), so the device needs **Allow the device to perform Home
+Assistant actions** turned on in the ESPHome integration (the AQI history
+package already needs it).
 
 ## Night mode (`night_mode.yaml`)
 

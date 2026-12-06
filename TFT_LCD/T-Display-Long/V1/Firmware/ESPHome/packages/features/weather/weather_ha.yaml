@@ -2,20 +2,26 @@
 #
 # Shows the current condition (icon + text), temperature, feels-like,
 # humidity, wind, the next sunrise/sunset (HA sun.sun) and a 4-day forecast.
-# Adds a "Page Rotation: Weather Page" switch. Include it AFTER
-# Halo-v1-Core.yaml so the AirQ page stays first.
+# Adds a "Page Rotation: Weather Page" switch and a "Weather Entity" config
+# text input. Include it AFTER Halo-v1-Core.yaml so the AirQ page stays first.
 #
-# Set your entity in the device YAML, e.g.:
+# Set the initial entity in your device YAML (used until changed in HA), e.g.:
 #   substitutions:
 #     weather_entity_id: weather.forecast_home
 # (weather.forecast_home is the default entity created by HA's Met.no setup.)
 #
-# The forecast is fetched with the weather.get_forecasts action every 30 min,
+# Changing "Weather Entity" at runtime saves the new entity (must start with
+# "weather.") and reboots the device to re-subscribe. Device YAML can also add
+# a template select that writes to id(weather_entity) via text.set (see PACKAGES.md).
+#
+# The forecast is fetched every 30 min with weather.get_forecasts using daily
+# or twice_daily (folded into day high/low pairs) based on supported_features,
 # so the device needs "Allow the device to perform Home Assistant actions"
 # (Settings > Devices & services > ESPHome > device > Configure), which the
 # AQI history package already requires.
 #
-# The HA sensors here are internal: they only feed the display.
+# The sun.sun sensors are internal; weather state/attributes are subscribed at
+# runtime on boot.
 
 substitutions:
   weather_entity_id: "weather.forecast_home"
