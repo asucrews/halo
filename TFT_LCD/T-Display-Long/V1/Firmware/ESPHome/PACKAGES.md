@@ -156,13 +156,16 @@ select:
       - "NWS"
       - "Met.no"
     initial_option: "NWS"
-    on_value:
+    set_action:
       - text.set:
           id: weather_entity
           value: !lambda |-
             if (x == "Met.no") return "weather.forecast_home";
             return "weather.example";
 ```
+
+(`set_action` runs only when the option is changed from Home Assistant, not on
+boot restore, so it will not overwrite a custom **Weather Entity** on reboot.)
 
 Temperatures use the **Display Temperature Unit**, whatever unit the weather
 entity reports. Sunrise/sunset come from HA's `sun.sun`. The forecast is read

@@ -15,10 +15,11 @@
 # a template select that writes to id(weather_entity) via text.set (see PACKAGES.md).
 #
 # The forecast is fetched every 30 min with weather.get_forecasts using daily
-# or twice_daily (folded into day high/low pairs) based on supported_features,
-# so the device needs "Allow the device to perform Home Assistant actions"
-# (Settings > Devices & services > ESPHome > device > Configure), which the
-# AQI history package already requires.
+# or twice_daily (folded into day high/low pairs; any leading night entry is
+# dropped so the strip starts with the next daytime entry) based on
+# supported_features, so the device needs "Allow the device to perform Home
+# Assistant actions" (Settings > Devices & services > ESPHome > device >
+# Configure), which the AQI history package already requires.
 #
 # The sun.sun sensors are internal; weather state/attributes are subscribed at
 # runtime on boot.
@@ -552,11 +553,20 @@ text:
       - lambda: |-
           if (x.rfind("weather.", 0) != 0 || x.size() <= 8) {
             ESP_LOGW("weather", "Ignoring invalid weather entity '%s' (must start with 'weather.')", x.c_str());
-            id(weather_entity).publish_state(id(wx_boot_entity));
-            id(wx_restore_boot_entity)->execute();
+            if (!id(wx_boot_entity).empty()) {
+              id(weather_entity).publish_state(id(wx_boot_entity));
+              // TemplateText::control() saves x right after set_action, so the invalid value stays
+              // persisted for ~50 ms until wx_restore_boot_entity restores wx_boot_entity.
+              id(wx_restore_boot_entity)->execute();
+            }
             return;
           }
           id(weather_entity).publish_state(x);
+          if (id(wx_boot_entity).empty()) {
+            // During setup (before on_boot -100 sets wx_boot_entity), e.g. from a select's
+            // on_value during restore: accept without rebooting; on_boot reads the final state.
+            return;
+          }
           if (x == id(wx_boot_entity)) {
             id(wx_reboot_on_change)->stop();
             return;
