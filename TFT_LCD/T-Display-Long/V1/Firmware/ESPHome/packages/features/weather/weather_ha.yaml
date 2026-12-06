@@ -60,6 +60,14 @@ globals:
   - id: wx_wind_speed_unit
     type: std::string
     restore_value: no
+  - id: wx_supported_features
+    type: int
+    restore_value: no
+    initial_value: "0"
+  - id: wx_has_supported_features
+    type: bool
+    restore_value: no
+    initial_value: "false"
 
 esphome:
   on_boot:
@@ -163,6 +171,22 @@ esphome:
                   id(wx_wind_speed_unit) = state.str();
                   id(weather_update_wind)->execute();
                 });
+            api::global_api_server->subscribe_home_assistant_state(
+                ent, optional<std::string>("supported_features"), [](StringRef state) {
+                  auto val = state.empty() ? optional<int>{} : parse_number<int>(state.c_str());
+                  if (!val.has_value()) {
+                    ESP_LOGW("weather", "'%s::supported_features': Can't convert '%s' to int!",
+                             id(wx_boot_entity).c_str(), state.c_str());
+                    return;
+                  }
+                  int prev = id(wx_supported_features);
+                  bool had = id(wx_has_supported_features);
+                  id(wx_supported_features) = *val;
+                  id(wx_has_supported_features) = true;
+                  if (!had || (*val & 5) != (prev & 5)) {
+                    id(weather_fetch_forecast)->execute();
+                  }
+                });
             #endif
 
 font:
@@ -242,6 +266,8 @@ interval:
             and:
               - api.connected:
               - lambda: |-
+                  if (!id(wx_has_supported_features)) return false;
+                  if ((id(wx_supported_features) & 5) == 0) return false;
                   if (id(wx_fc_epoch).empty()) return true;
                   return millis() - id(wx_fc_last_fetch) >= 30UL * 60UL * 1000UL;
           then:
@@ -355,56 +381,89 @@ script:
   - id: weather_fetch_forecast
     mode: single
     then:
-      - lambda: "id(wx_fc_last_fetch) = millis();"
-      - homeassistant.action:
-          action: weather.get_forecasts
-          data:
-            entity_id: ${weather_entity_id}
-            type: daily
-          capture_response: true
-          on_success:
+      - if:
+          condition:
+            lambda: "return !id(wx_has_supported_features) || (id(wx_supported_features) & 5) == 0;"
+          then:
             - lambda: |-
-                auto parse_iso = [](const char *s) -> int64_t {
-                  if (s == nullptr) return -1;
-                  std::string str(s);
-                  int Y, M, D, h = 0, m = 0, sec = 0;
-                  if (sscanf(s, "%d-%d-%dT%d:%d:%d", &Y, &M, &D, &h, &m, &sec) < 3) return -1;
-                  Y -= M <= 2;
-                  int era = (Y >= 0 ? Y : Y - 399) / 400;
-                  unsigned yoe = (unsigned) (Y - era * 400);
-                  unsigned doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1;
-                  unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-                  int64_t days = (int64_t) era * 146097 + (int64_t) doe - 719468;
-                  int64_t t = days * 86400 + h * 3600 + m * 60 + sec;
-                  size_t p = str.find_first_of("+-Z", 19);
-                  if (p != std::string::npos && str[p] != 'Z') {
-                    int oh = 0, om = 0;
-                    sscanf(s + p + 1, "%d:%d", &oh, &om);
-                    int off = oh * 3600 + om * 60;
-                    t -= str[p] == '+' ? off : -off;
-                  }
-                  return t;
-                };
-                JsonArrayConst arr = response["${weather_entity_id}"]["forecast"];
-                auto &ep = id(wx_fc_epoch);
-                auto &cond = id(wx_fc_cond);
-                auto &hi = id(wx_fc_hi);
-                auto &lo = id(wx_fc_lo);
-                ep.clear(); cond.clear(); hi.clear(); lo.clear();
-                for (JsonObjectConst day : arr) {
-                  if (ep.size() >= 4) break;
-                  int64_t t = parse_iso(day["datetime"].as<const char *>());
-                  if (t < 0) continue;
-                  ep.push_back((uint32_t) t);
-                  const char *c = day["condition"].as<const char *>();
-                  cond.push_back(c ? c : "");
-                  hi.push_back(day["temperature"].is<float>() ? day["temperature"].as<float>() : NAN);
-                  lo.push_back(day["templow"].is<float>() ? day["templow"].as<float>() : NAN);
-                }
-                ESP_LOGI("weather", "Forecast: %u days", (unsigned) ep.size());
+                id(wx_fc_epoch).clear();
+                id(wx_fc_cond).clear();
+                id(wx_fc_hi).clear();
+                id(wx_fc_lo).clear();
             - script.execute: weather_draw_forecast
-          on_error:
-            - lambda: 'ESP_LOGW("weather", "Forecast request failed: %s", error.c_str());'
+          else:
+            - lambda: "id(wx_fc_last_fetch) = millis();"
+            - homeassistant.action:
+                action: weather.get_forecasts
+                data:
+                  entity_id: !lambda "return id(wx_boot_entity);"
+                  type: !lambda 'return (id(wx_supported_features) & 1) ? "daily" : "twice_daily";'
+                capture_response: true
+                on_success:
+                  - lambda: |-
+                      auto parse_iso = [](const char *s) -> int64_t {
+                        if (s == nullptr) return -1;
+                        std::string str(s);
+                        int Y, M, D, h = 0, m = 0, sec = 0;
+                        if (sscanf(s, "%d-%d-%dT%d:%d:%d", &Y, &M, &D, &h, &m, &sec) < 3) return -1;
+                        Y -= M <= 2;
+                        int era = (Y >= 0 ? Y : Y - 399) / 400;
+                        unsigned yoe = (unsigned) (Y - era * 400);
+                        unsigned doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1;
+                        unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+                        int64_t days = (int64_t) era * 146097 + (int64_t) doe - 719468;
+                        int64_t t = days * 86400 + h * 3600 + m * 60 + sec;
+                        size_t p = str.find_first_of("+-Z", 19);
+                        if (p != std::string::npos && str[p] != 'Z') {
+                          int oh = 0, om = 0;
+                          sscanf(s + p + 1, "%d:%d", &oh, &om);
+                          int off = oh * 3600 + om * 60;
+                          t -= str[p] == '+' ? off : -off;
+                        }
+                        return t;
+                      };
+                      JsonArrayConst arr = response[id(wx_boot_entity).c_str()]["forecast"];
+                      auto &ep = id(wx_fc_epoch);
+                      auto &cond = id(wx_fc_cond);
+                      auto &hi = id(wx_fc_hi);
+                      auto &lo = id(wx_fc_lo);
+                      ep.clear(); cond.clear(); hi.clear(); lo.clear();
+                      if ((id(wx_supported_features) & 1) != 0) {
+                        for (JsonObjectConst day : arr) {
+                          if (ep.size() >= 4) break;
+                          int64_t t = parse_iso(day["datetime"].as<const char *>());
+                          if (t < 0) continue;
+                          ep.push_back((uint32_t) t);
+                          const char *c = day["condition"].as<const char *>();
+                          cond.push_back(c ? c : "");
+                          hi.push_back(day["temperature"].is<float>() ? day["temperature"].as<float>() : NAN);
+                          lo.push_back(day["templow"].is<float>() ? day["templow"].as<float>() : NAN);
+                        }
+                      } else {
+                        // twice_daily: pair each daytime entry (high + condition) with the following night entry (low).
+                        for (JsonObjectConst entry : arr) {
+                          int64_t t = parse_iso(entry["datetime"].as<const char *>());
+                          if (t < 0) continue;
+                          if (!entry["is_daytime"].is<bool>()) continue;
+                          bool is_day = entry["is_daytime"].as<bool>();
+                          float temp = entry["temperature"].is<float>() ? entry["temperature"].as<float>() : NAN;
+                          if (is_day) {
+                            if (ep.size() >= 4) break;
+                            ep.push_back((uint32_t) t);
+                            const char *c = entry["condition"].as<const char *>();
+                            cond.push_back(c ? c : "");
+                            hi.push_back(temp);
+                            lo.push_back(NAN);
+                          } else if (!ep.empty() && std::isnan(lo.back())) {
+                            lo.back() = temp;
+                            if (ep.size() >= 4) break;
+                          }
+                        }
+                      }
+                      ESP_LOGI("weather", "Forecast: %u days", (unsigned) ep.size());
+                  - script.execute: weather_draw_forecast
+                on_error:
+                  - lambda: 'ESP_LOGW("weather", "Forecast request failed: %s", error.c_str());'
 
   - id: weather_draw_forecast
     then:
@@ -452,7 +511,8 @@ script:
             lv_label_set_text(icon_l[i], icon);
             char buf[24];
             float h = id(wx_fc_hi)[i], l = id(wx_fc_lo)[i];
-            if (std::isnan(l)) snprintf(buf, sizeof(buf), "%.0f°", conv(h));
+            if (std::isnan(h)) snprintf(buf, sizeof(buf), "--");
+            else if (std::isnan(l)) snprintf(buf, sizeof(buf), "%.0f°", conv(h));
             else snprintf(buf, sizeof(buf), "%.0f/%.0f°", conv(h), conv(l));
             lv_label_set_text(temp_l[i], buf);
           }
