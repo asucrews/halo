@@ -78,26 +78,6 @@ globals:
     type: bool
     restore_value: no
     initial_value: "false"
-  - id: wx_fc_gen
-    type: uint32_t
-    restore_value: no
-    initial_value: "0"
-  - id: wx_fc_latest_seq
-    type: uint32_t
-    restore_value: no
-    initial_value: "0"
-  - id: wx_fc_req_gen
-    type: uint32_t
-    restore_value: no
-    initial_value: "0"
-  - id: wx_fc_req_seq
-    type: uint32_t
-    restore_value: no
-    initial_value: "0"
-  - id: wx_fc_req_daily
-    type: bool
-    restore_value: no
-    initial_value: "false"
   - id: wx_fc_in_flight
     type: bool
     restore_value: no
@@ -223,7 +203,6 @@ esphome:
                              id(wx_boot_entity).c_str(), state.empty() ? "" : state.c_str());
                     id(wx_has_supported_features) = false;
                     id(wx_supported_features) = 0;
-                    id(wx_fc_gen)++;
                     id(weather_fetch_forecast)->execute();
                     return;
                   }
@@ -233,14 +212,12 @@ esphome:
                              id(wx_boot_entity).c_str(), state.c_str());
                     id(wx_has_supported_features) = false;
                     id(wx_supported_features) = 0;
-                    id(wx_fc_gen)++;
                     id(weather_fetch_forecast)->execute();
                     return;
                   }
                   id(wx_supported_features) = *val;
                   id(wx_has_supported_features) = true;
                   if (!had || (*val & 5) != (prev & 5)) {
-                    id(wx_fc_gen)++;
                     if (had && (*val & 5) != 0) {
                       id(wx_fc_epoch).clear();
                       id(wx_fc_cond).clear();
@@ -325,7 +302,6 @@ interval:
                 ESP_LOGD("weather", "HA API disconnected; clearing forecast");
                 id(wx_has_supported_features) = false;
                 id(wx_supported_features) = 0;
-                id(wx_fc_gen)++;
                 id(wx_fc_epoch).clear();
                 id(wx_fc_cond).clear();
                 id(wx_fc_hi).clear();
@@ -477,7 +453,6 @@ script:
             lambda: "return !id(wx_has_supported_features) || (id(wx_supported_features) & 5) == 0;"
           then:
             - lambda: |-
-                id(wx_fc_latest_seq)++;
                 id(wx_fc_pending) = false;
                 id(wx_fc_epoch).clear();
                 id(wx_fc_cond).clear();
@@ -487,12 +462,10 @@ script:
           else:
             # Keep homeassistant.action in a parameterless script so it instantiates
             # HomeAssistantServiceCallAction<> and shares call_id_counter with
-            # zero-arg actions in device YAML; serialize in-flight requests so
-            # globals can validate the delayed on_success response.
+            # zero-arg actions in device YAML; serialize in-flight requests with a 55 s guard.
             - if:
                 condition:
                   lambda: |-
-                    id(wx_fc_latest_seq)++;
                     if (id(wx_fc_in_flight) && (millis() - id(wx_fc_in_flight_at) < 55000UL)) {
                       id(wx_fc_pending) = true;
                       return false;
@@ -500,9 +473,6 @@ script:
                     id(wx_fc_in_flight) = true;
                     id(wx_fc_in_flight_at) = millis();
                     id(wx_fc_last_fetch) = millis();
-                    id(wx_fc_req_gen) = id(wx_fc_gen);
-                    id(wx_fc_req_seq) = id(wx_fc_latest_seq);
-                    id(wx_fc_req_daily) = (id(wx_supported_features) & 1) != 0;
                     id(wx_fc_pending) = false;
                     return true;
                 then:
@@ -510,19 +480,16 @@ script:
                       action: weather.get_forecasts
                       data:
                         entity_id: !lambda "return id(wx_boot_entity);"
-                        type: !lambda 'return id(wx_fc_req_daily) ? "daily" : "twice_daily";'
+                        type: !lambda 'return (id(wx_supported_features) & 1) != 0 ? "daily" : "twice_daily";'
                       capture_response: true
+                      # Invariant: replies are validated by content against current capabilities;
+                      # any reply is data for the single subscribed entity.
                       on_success:
                         - lambda: |-
                             id(wx_fc_in_flight) = false;
-                            if (!id(wx_has_supported_features) || (id(wx_supported_features) & 5) == 0 ||
-                                id(wx_fc_req_gen) != id(wx_fc_gen) ||
-                                id(wx_fc_req_seq) != id(wx_fc_latest_seq) ||
-                                id(wx_fc_req_daily) != ((id(wx_supported_features) & 1) != 0)) {
-                              ESP_LOGD("weather",
-                                       "Dropping stale forecast response (req_gen=%u, cur_gen=%u, req_seq=%u, cur_seq=%u)",
-                                       (unsigned) id(wx_fc_req_gen), (unsigned) id(wx_fc_gen),
-                                       (unsigned) id(wx_fc_req_seq), (unsigned) id(wx_fc_latest_seq));
+                            if (!id(wx_has_supported_features) || (id(wx_supported_features) & 5) == 0) {
+                              ESP_LOGD("weather", "Dropping forecast response: capabilities unset (%d)",
+                                       id(wx_supported_features));
                             } else {
                               auto parse_iso = [](const char *s) -> int64_t {
                                 if (s == nullptr) return -1;
@@ -546,45 +513,62 @@ script:
                                 return t;
                               };
                               JsonArrayConst arr = response[id(wx_boot_entity).c_str()]["forecast"];
-                              auto &ep = id(wx_fc_epoch);
-                              auto &cond = id(wx_fc_cond);
-                              auto &hi = id(wx_fc_hi);
-                              auto &lo = id(wx_fc_lo);
-                              ep.clear(); cond.clear(); hi.clear(); lo.clear();
-                              if (id(wx_fc_req_daily)) {
-                                for (JsonObjectConst day : arr) {
-                                  if (ep.size() >= 4) break;
-                                  int64_t t = parse_iso(day["datetime"].as<const char *>());
-                                  if (t < 0) continue;
-                                  ep.push_back((uint32_t) t);
-                                  const char *c = day["condition"].as<const char *>();
-                                  cond.push_back(c ? c : "");
-                                  hi.push_back(day["temperature"].is<float>() ? day["temperature"].as<float>() : NAN);
-                                  lo.push_back(day["templow"].is<float>() ? day["templow"].as<float>() : NAN);
-                                }
+                              bool has_entry = false;
+                              bool reply_is_daily = true;
+                              for (JsonObjectConst entry : arr) {
+                                if (parse_iso(entry["datetime"].as<const char *>()) < 0) continue;
+                                has_entry = true;
+                                reply_is_daily = !entry["is_daytime"].is<bool>();
+                                break;
+                              }
+                              bool want_daily = (id(wx_supported_features) & 1) != 0;
+                              if (!has_entry) {
+                                ESP_LOGW("weather", "Forecast response has no data; keeping existing forecast");
+                              } else if (reply_is_daily != want_daily) {
+                                ESP_LOGD("weather", "Dropping forecast response: content is %s, expected %s",
+                                         reply_is_daily ? "daily" : "twice_daily",
+                                         want_daily ? "daily" : "twice_daily");
                               } else {
-                                // twice_daily: pair each daytime entry (high + condition) with the following night entry (low).
-                                for (JsonObjectConst entry : arr) {
-                                  int64_t t = parse_iso(entry["datetime"].as<const char *>());
-                                  if (t < 0) continue;
-                                  if (!entry["is_daytime"].is<bool>()) continue;
-                                  bool is_day = entry["is_daytime"].as<bool>();
-                                  float temp = entry["temperature"].is<float>() ? entry["temperature"].as<float>() : NAN;
-                                  if (is_day) {
+                                auto &ep = id(wx_fc_epoch);
+                                auto &cond = id(wx_fc_cond);
+                                auto &hi = id(wx_fc_hi);
+                                auto &lo = id(wx_fc_lo);
+                                ep.clear(); cond.clear(); hi.clear(); lo.clear();
+                                if (reply_is_daily) {
+                                  for (JsonObjectConst day : arr) {
                                     if (ep.size() >= 4) break;
+                                    int64_t t = parse_iso(day["datetime"].as<const char *>());
+                                    if (t < 0) continue;
                                     ep.push_back((uint32_t) t);
-                                    const char *c = entry["condition"].as<const char *>();
+                                    const char *c = day["condition"].as<const char *>();
                                     cond.push_back(c ? c : "");
-                                    hi.push_back(temp);
-                                    lo.push_back(NAN);
-                                  } else if (!ep.empty() && std::isnan(lo.back())) {
-                                    lo.back() = temp;
-                                    if (ep.size() >= 4) break;
+                                    hi.push_back(day["temperature"].is<float>() ? day["temperature"].as<float>() : NAN);
+                                    lo.push_back(day["templow"].is<float>() ? day["templow"].as<float>() : NAN);
+                                  }
+                                } else {
+                                  // twice_daily: pair each daytime entry (high + condition) with the following night entry (low).
+                                  for (JsonObjectConst entry : arr) {
+                                    int64_t t = parse_iso(entry["datetime"].as<const char *>());
+                                    if (t < 0) continue;
+                                    if (!entry["is_daytime"].is<bool>()) continue;
+                                    bool is_day = entry["is_daytime"].as<bool>();
+                                    float temp = entry["temperature"].is<float>() ? entry["temperature"].as<float>() : NAN;
+                                    if (is_day) {
+                                      if (ep.size() >= 4) break;
+                                      ep.push_back((uint32_t) t);
+                                      const char *c = entry["condition"].as<const char *>();
+                                      cond.push_back(c ? c : "");
+                                      hi.push_back(temp);
+                                      lo.push_back(NAN);
+                                    } else if (!ep.empty() && std::isnan(lo.back())) {
+                                      lo.back() = temp;
+                                      if (ep.size() >= 4) break;
+                                    }
                                   }
                                 }
+                                ESP_LOGI("weather", "Forecast: %u days", (unsigned) ep.size());
+                                id(weather_draw_forecast)->execute();
                               }
-                              ESP_LOGI("weather", "Forecast: %u days", (unsigned) ep.size());
-                              id(weather_draw_forecast)->execute();
                             }
                             if (id(wx_fc_pending)) {
                               id(wx_fc_pending) = false;
