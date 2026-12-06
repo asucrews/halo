@@ -140,10 +140,14 @@ config text entity (values must start with `weather.`). Saving a different
 entity persists it and reboots the device to subscribe to the new entity.
 
 To pick between preset sources from a dropdown, add a template `select` in your
-device YAML that writes to `weather_entity` (adjust the entity IDs to match your
-Home Assistant instance):
+device YAML that writes to `weather_entity`, and match `weather_entity_id` to
+its `initial_option` so first boot subscribes to the same entity (adjust the
+entity IDs to match your Home Assistant instance):
 
 ```yaml
+substitutions:
+  weather_entity_id: weather.example
+
 select:
   - platform: template
     name: "Weather Source"
@@ -165,7 +169,9 @@ select:
 ```
 
 (`set_action` runs only when the option is changed from Home Assistant, not on
-boot restore, so it will not overwrite a custom **Weather Entity** on reboot.)
+boot restore, so it will not overwrite a custom **Weather Entity** on reboot;
+editing **Weather Entity** directly changes the subscribed entity without
+updating the **Weather Source** label, so the preset label can remain unchanged.)
 
 Temperatures use the **Display Temperature Unit**, whatever unit the weather
 entity reports. Sunrise/sunset come from HA's `sun.sun`. The forecast is read
