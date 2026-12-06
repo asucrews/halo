@@ -38,6 +38,132 @@ globals:
     type: uint32_t
     restore_value: no
     initial_value: "0"
+  # Runtime weather entity (validated on boot from text.weather_entity) and its subscribed values.
+  - id: wx_boot_entity
+    type: std::string
+    restore_value: no
+  - id: wx_temperature
+    type: float
+    restore_value: no
+    initial_value: "NAN"
+  - id: wx_humidity
+    type: float
+    restore_value: no
+    initial_value: "NAN"
+  - id: wx_wind_speed
+    type: float
+    restore_value: no
+    initial_value: "NAN"
+  - id: wx_temperature_unit
+    type: std::string
+    restore_value: no
+  - id: wx_wind_speed_unit
+    type: std::string
+    restore_value: no
+
+esphome:
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: |-
+            std::string ent = id(weather_entity).state;
+            if (ent.rfind("weather.", 0) != 0 || ent.size() <= 8) {
+              ESP_LOGW("weather", "Invalid stored weather entity '%s', falling back to '${weather_entity_id}'", ent.c_str());
+              ent = "${weather_entity_id}";
+              if (ent.rfind("weather.", 0) != 0 || ent.size() <= 8) {
+                ESP_LOGW("weather", "Fallback weather entity '%s' is invalid; skipping subscriptions", ent.c_str());
+                return;
+              }
+              id(weather_entity).publish_state(ent);
+            }
+            id(wx_boot_entity) = ent;
+            #ifdef USE_API_HOMEASSISTANT_STATES
+            if (api::global_api_server == nullptr) return;
+            ESP_LOGI("weather", "Subscribing to weather entity '%s'", ent.c_str());
+            auto parse_attr = [](const char *attr, StringRef state) -> float {
+              auto val = state.empty() ? optional<float>{} : parse_number<float>(state.c_str());
+              if (!val.has_value()) {
+                ESP_LOGW("weather", "'%s::%s': Can't convert '%s' to number!",
+                         id(wx_boot_entity).c_str(), attr, state.c_str());
+                return NAN;
+              }
+              return *val;
+            };
+            api::global_api_server->subscribe_home_assistant_state(
+                ent, optional<std::string>{}, [](StringRef state) {
+                  std::string x = state.str();
+                  static const struct { const char *key; const char *label; } names[] = {
+                    {"clear-night", "Clear"},         {"cloudy", "Cloudy"},
+                    {"exceptional", "Exceptional"},   {"fog", "Fog"},
+                    {"hail", "Hail"},                 {"lightning", "Lightning"},
+                    {"lightning-rainy", "Storms"},    {"partlycloudy", "Partly cloudy"},
+                    {"pouring", "Pouring"},           {"rainy", "Rain"},
+                    {"snowy", "Snow"},                {"snowy-rainy", "Sleet"},
+                    {"sunny", "Sunny"},               {"windy", "Windy"},
+                    {"windy-variant", "Windy"},
+                  };
+                  const char *label = nullptr;
+                  for (const auto &n : names) {
+                    if (x == n.key) { label = n.label; break; }
+                  }
+                  if (label != nullptr) {
+                    lv_label_set_text(id(weather_condition_value), label);
+                  } else if (x.empty() || x == "unavailable" || x == "unknown") {
+                    lv_label_set_text(id(weather_condition_value), "--");
+                  } else {
+                    lv_label_set_text(id(weather_condition_value), x.c_str());
+                  }
+
+                  static const struct { const char *key; const char *icon; } icons[] = {
+                    {"clear-night", "\U000F0594"},     {"cloudy", "\U000F0590"},
+                    {"fog", "\U000F0591"},             {"hail", "\U000F0592"},
+                    {"lightning", "\U000F0593"},       {"lightning-rainy", "\U000F067E"},
+                    {"partlycloudy", "\U000F0595"},    {"pouring", "\U000F0596"},
+                    {"rainy", "\U000F0597"},           {"snowy", "\U000F0598"},
+                    {"snowy-rainy", "\U000F067F"},     {"sunny", "\U000F0599"},
+                    {"windy", "\U000F059D"},           {"windy-variant", "\U000F059E"},
+                  };
+                  const char *icon = "\U000F05D6";
+                  for (const auto &i : icons) {
+                    if (x == i.key) { icon = i.icon; break; }
+                  }
+                  lv_label_set_text(id(weather_icon), icon);
+                });
+            api::global_api_server->subscribe_home_assistant_state(
+                ent, optional<std::string>("temperature"), [parse_attr](StringRef state) {
+                  id(wx_temperature) = parse_attr("temperature", state);
+                  id(weather_update_temperature)->execute();
+                });
+            api::global_api_server->subscribe_home_assistant_state(
+                ent, optional<std::string>("humidity"), [parse_attr](StringRef state) {
+                  float rh = parse_attr("humidity", state);
+                  id(wx_humidity) = rh;
+                  if (std::isnan(rh)) {
+                    lv_label_set_text(id(weather_humidity_value), "Humidity --");
+                  } else {
+                    char buffer[24];
+                    snprintf(buffer, sizeof(buffer), "Humidity %d%%", (int) rh);
+                    lv_label_set_text(id(weather_humidity_value), buffer);
+                  }
+                  id(weather_update_temperature)->execute();
+                });
+            api::global_api_server->subscribe_home_assistant_state(
+                ent, optional<std::string>("wind_speed"), [parse_attr](StringRef state) {
+                  id(wx_wind_speed) = parse_attr("wind_speed", state);
+                  id(weather_update_wind)->execute();
+                });
+            api::global_api_server->subscribe_home_assistant_state(
+                ent, optional<std::string>("temperature_unit"), [](StringRef state) {
+                  id(wx_temperature_unit) = state.str();
+                  id(weather_update_temperature)->execute();
+                  id(weather_draw_forecast)->execute();
+                });
+            api::global_api_server->subscribe_home_assistant_state(
+                ent, optional<std::string>("wind_speed_unit"), [](StringRef state) {
+                  id(wx_wind_speed_unit) = state.str();
+                  id(weather_update_wind)->execute();
+                });
+            #endif
 
 font:
   # Subset of Material Design Icons (see fonts/README.md).
@@ -69,88 +195,7 @@ font:
     bpp: 4
     glyphs: *wx_glyphs
 
-sensor:
-  - platform: homeassistant
-    id: ha_weather_temperature
-    entity_id: ${weather_entity_id}
-    attribute: temperature
-    internal: true
-    on_value:
-      - script.execute: weather_update_temperature
-  - platform: homeassistant
-    id: ha_weather_humidity
-    entity_id: ${weather_entity_id}
-    attribute: humidity
-    internal: true
-    on_value:
-      - lvgl.label.update:
-          id: weather_humidity_value
-          text: !lambda |-
-            static char buffer[24];
-            snprintf(buffer, sizeof(buffer), "Humidity %d%%", (int) x);
-            return buffer;
-      - script.execute: weather_update_temperature
-  - platform: homeassistant
-    id: ha_weather_wind_speed
-    entity_id: ${weather_entity_id}
-    attribute: wind_speed
-    internal: true
-    on_value:
-      - script.execute: weather_update_wind
-
 text_sensor:
-  - platform: homeassistant
-    id: ha_weather_state
-    entity_id: ${weather_entity_id}
-    internal: true
-    on_value:
-      - lvgl.label.update:
-          id: weather_condition_value
-          text: !lambda |-
-            static const struct { const char *key; const char *label; } names[] = {
-              {"clear-night", "Clear"},         {"cloudy", "Cloudy"},
-              {"exceptional", "Exceptional"},   {"fog", "Fog"},
-              {"hail", "Hail"},                 {"lightning", "Lightning"},
-              {"lightning-rainy", "Storms"},    {"partlycloudy", "Partly cloudy"},
-              {"pouring", "Pouring"},           {"rainy", "Rain"},
-              {"snowy", "Snow"},                {"snowy-rainy", "Sleet"},
-              {"sunny", "Sunny"},               {"windy", "Windy"},
-              {"windy-variant", "Windy"},
-            };
-            for (const auto &n : names)
-              if (x == n.key) return n.label;
-            if (x.empty() || x == "unavailable" || x == "unknown") return "--";
-            return x;
-      - lvgl.label.update:
-          id: weather_icon
-          text: !lambda |-
-            static const struct { const char *key; const char *icon; } icons[] = {
-              {"clear-night", "\U000F0594"},     {"cloudy", "\U000F0590"},
-              {"fog", "\U000F0591"},             {"hail", "\U000F0592"},
-              {"lightning", "\U000F0593"},       {"lightning-rainy", "\U000F067E"},
-              {"partlycloudy", "\U000F0595"},    {"pouring", "\U000F0596"},
-              {"rainy", "\U000F0597"},           {"snowy", "\U000F0598"},
-              {"snowy-rainy", "\U000F067F"},     {"sunny", "\U000F0599"},
-              {"windy", "\U000F059D"},           {"windy-variant", "\U000F059E"},
-            };
-            for (const auto &i : icons)
-              if (x == i.key) return i.icon;
-            return "\U000F05D6";
-  - platform: homeassistant
-    id: ha_weather_temperature_unit
-    entity_id: ${weather_entity_id}
-    attribute: temperature_unit
-    internal: true
-    on_value:
-      - script.execute: weather_update_temperature
-      - script.execute: weather_draw_forecast
-  - platform: homeassistant
-    id: ha_weather_wind_speed_unit
-    entity_id: ${weather_entity_id}
-    attribute: wind_speed_unit
-    internal: true
-    on_value:
-      - script.execute: weather_update_wind
   - platform: homeassistant
     id: ha_sun_next_rising
     entity_id: sun.sun
@@ -209,7 +254,7 @@ script:
     then:
       - lambda: |-
           auto to_c = [](float t) {
-            return id(ha_weather_temperature_unit).state.find('F') != std::string::npos
+            return id(wx_temperature_unit).find('F') != std::string::npos
                        ? (t - 32.0f) * 5.0f / 9.0f : t;
           };
           auto fmt = [](char *buf, size_t n, float c, const char *prefix) {
@@ -218,7 +263,7 @@ script:
             else if (unit == "Kelvin") snprintf(buf, n, "%s%.0fK", prefix, c + 273.15f);
             else snprintf(buf, n, "%s%.0f°C", prefix, c);
           };
-          float t = id(ha_weather_temperature).state;
+          float t = id(wx_temperature);
           char buf[32];
           if (std::isnan(t)) {
             lv_label_set_text(id(weather_temperature_value), "--");
@@ -231,9 +276,9 @@ script:
 
           // Feels like (NWS): heat index when hot, wind chill when cold.
           float f = c * 9.0f / 5.0f + 32.0f;
-          float rh = id(ha_weather_humidity).state;
-          float wind = id(ha_weather_wind_speed).state;
-          std::string wu = id(ha_weather_wind_speed_unit).state;
+          float rh = id(wx_humidity);
+          float wind = id(wx_wind_speed);
+          std::string wu = id(wx_wind_speed_unit);
           float mph = NAN;
           if (!std::isnan(wind)) {
             if (wu == "mph") mph = wind;
@@ -257,10 +302,10 @@ script:
       - lvgl.label.update:
           id: weather_wind_value
           text: !lambda |-
-            float w = id(ha_weather_wind_speed).state;
+            float w = id(wx_wind_speed);
             if (std::isnan(w)) return "Wind --";
             static char buffer[28];
-            snprintf(buffer, sizeof(buffer), "Wind %.0f %s", w, id(ha_weather_wind_speed_unit).state.c_str());
+            snprintf(buffer, sizeof(buffer), "Wind %.0f %s", w, id(wx_wind_speed_unit).c_str());
             return buffer;
       - script.execute: weather_update_temperature
 
@@ -377,7 +422,7 @@ script:
             {"snowy-rainy", "\U000F067F"},     {"sunny", "\U000F0599"},
             {"windy", "\U000F059D"},           {"windy-variant", "\U000F059E"},
           };
-          bool src_f = id(ha_weather_temperature_unit).state.find('F') != std::string::npos;
+          bool src_f = id(wx_temperature_unit).find('F') != std::string::npos;
           auto unit = id(display_temperature_unit).current_option();
           auto conv = [&](float t) -> float {
             float c = src_f ? (t - 32.0f) * 5.0f / 9.0f : t;
@@ -411,6 +456,46 @@ script:
             else snprintf(buf, sizeof(buf), "%.0f/%.0f°", conv(h), conv(l));
             lv_label_set_text(temp_l[i], buf);
           }
+
+  - id: wx_reboot_on_change
+    mode: restart
+    then:
+      - lambda: 'ESP_LOGI("weather", "Weather entity changed to ''%s'', rebooting...", id(weather_entity).state.c_str());'
+      - delay: 1s
+      - lambda: "App.safe_reboot();"
+
+  - id: wx_restore_boot_entity
+    mode: restart
+    then:
+      - delay: 50ms
+      - text.set:
+          id: weather_entity
+          value: !lambda "return id(wx_boot_entity);"
+
+text:
+  - platform: template
+    name: "Weather Entity"
+    id: weather_entity
+    icon: mdi:weather-partly-cloudy
+    mode: text
+    entity_category: "config"
+    optimistic: false
+    restore_value: true
+    initial_value: "${weather_entity_id}"
+    set_action:
+      - lambda: |-
+          if (x.rfind("weather.", 0) != 0 || x.size() <= 8) {
+            ESP_LOGW("weather", "Ignoring invalid weather entity '%s' (must start with 'weather.')", x.c_str());
+            id(weather_entity).publish_state(id(wx_boot_entity));
+            id(wx_restore_boot_entity)->execute();
+            return;
+          }
+          id(weather_entity).publish_state(x);
+          if (x == id(wx_boot_entity)) {
+            id(wx_reboot_on_change)->stop();
+            return;
+          }
+          id(wx_reboot_on_change)->execute();
 
 switch:
   - platform: template
