@@ -82,11 +82,31 @@ globals:
     type: uint32_t
     restore_value: no
     initial_value: "0"
+  - id: wx_fc_latest_seq
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+  - id: wx_fc_req_gen
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
   - id: wx_fc_req_seq
     type: uint32_t
     restore_value: no
     initial_value: "0"
-  - id: wx_api_connected
+  - id: wx_fc_req_daily
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  - id: wx_fc_in_flight
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  - id: wx_fc_in_flight_at
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+  - id: wx_fc_pending
     type: bool
     restore_value: no
     initial_value: "false"
@@ -285,18 +305,23 @@ interval:
       - lambda: |-
           // Keep the page's rotation skip flag in sync with the restored switch.
           id(weather_page)->skip = !id(page_rotation_weather_enabled);
-      # Invalidate forecast capabilities when the HA API connection drops so a
-      # reconnect waits for fresh supported_features (HA sends nothing if missing).
+      # While HA has no state-subscribed client, clear any cached capabilities
+      # and forecast so reconnect waits for fresh supported_features (HA sends
+      # nothing if the entity was removed), even after sub-second sessions.
       - if:
           condition:
-            api.connected:
-              state_subscription_only: true
+            not:
+              api.connected:
+                state_subscription_only: true
           then:
-            - lambda: "id(wx_api_connected) = true;"
-          else:
             - lambda: |-
-                if (!id(wx_api_connected)) return;
-                id(wx_api_connected) = false;
+                id(wx_fc_in_flight) = false;
+                id(wx_fc_pending) = false;
+                if (!id(wx_has_supported_features) &&
+                    id(wx_fc_epoch).empty() && id(wx_fc_cond).empty() &&
+                    id(wx_fc_hi).empty() && id(wx_fc_lo).empty()) {
+                  return;
+                }
                 ESP_LOGD("weather", "HA API disconnected; clearing forecast");
                 id(wx_has_supported_features) = false;
                 id(wx_supported_features) = 0;
@@ -452,107 +477,131 @@ script:
             lambda: "return !id(wx_has_supported_features) || (id(wx_supported_features) & 5) == 0;"
           then:
             - lambda: |-
+                id(wx_fc_latest_seq)++;
+                id(wx_fc_pending) = false;
                 id(wx_fc_epoch).clear();
                 id(wx_fc_cond).clear();
                 id(wx_fc_hi).clear();
                 id(wx_fc_lo).clear();
             - script.execute: weather_draw_forecast
           else:
-            - script.execute:
-                id: wx_send_forecast_request
-                req_gen: !lambda "return id(wx_fc_gen);"
-                req_seq: !lambda "return ++id(wx_fc_req_seq);"
-                use_daily: !lambda "return (id(wx_supported_features) & 1) != 0;"
-
-  # Parameters are captured per call_id by HomeAssistantServiceCallAction because
-  # play() returns synchronously before on_success runs.
-  - id: wx_send_forecast_request
-    mode: parallel
-    parameters:
-      req_gen: uint32_t
-      req_seq: uint32_t
-      use_daily: bool
-    then:
-      - lambda: "id(wx_fc_last_fetch) = millis();"
-      - homeassistant.action:
-          action: weather.get_forecasts
-          data:
-            entity_id: !lambda "return id(wx_boot_entity);"
-            type: !lambda 'return use_daily ? "daily" : "twice_daily";'
-          capture_response: true
-          on_success:
-            - lambda: |-
-                if (!id(wx_has_supported_features) || (id(wx_supported_features) & 5) == 0 ||
-                    req_gen != id(wx_fc_gen) || req_seq != id(wx_fc_req_seq) ||
-                    use_daily != ((id(wx_supported_features) & 1) != 0)) {
-                  ESP_LOGD("weather", "Dropping stale forecast response (req_gen=%u, cur_gen=%u, req_seq=%u, cur_seq=%u)",
-                           (unsigned) req_gen, (unsigned) id(wx_fc_gen),
-                           (unsigned) req_seq, (unsigned) id(wx_fc_req_seq));
-                  return;
-                }
-                auto parse_iso = [](const char *s) -> int64_t {
-                  if (s == nullptr) return -1;
-                  std::string str(s);
-                  int Y, M, D, h = 0, m = 0, sec = 0;
-                  if (sscanf(s, "%d-%d-%dT%d:%d:%d", &Y, &M, &D, &h, &m, &sec) < 3) return -1;
-                  Y -= M <= 2;
-                  int era = (Y >= 0 ? Y : Y - 399) / 400;
-                  unsigned yoe = (unsigned) (Y - era * 400);
-                  unsigned doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1;
-                  unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-                  int64_t days = (int64_t) era * 146097 + (int64_t) doe - 719468;
-                  int64_t t = days * 86400 + h * 3600 + m * 60 + sec;
-                  size_t p = str.find_first_of("+-Z", 19);
-                  if (p != std::string::npos && str[p] != 'Z') {
-                    int oh = 0, om = 0;
-                    sscanf(s + p + 1, "%d:%d", &oh, &om);
-                    int off = oh * 3600 + om * 60;
-                    t -= str[p] == '+' ? off : -off;
-                  }
-                  return t;
-                };
-                JsonArrayConst arr = response[id(wx_boot_entity).c_str()]["forecast"];
-                auto &ep = id(wx_fc_epoch);
-                auto &cond = id(wx_fc_cond);
-                auto &hi = id(wx_fc_hi);
-                auto &lo = id(wx_fc_lo);
-                ep.clear(); cond.clear(); hi.clear(); lo.clear();
-                if (use_daily) {
-                  for (JsonObjectConst day : arr) {
-                    if (ep.size() >= 4) break;
-                    int64_t t = parse_iso(day["datetime"].as<const char *>());
-                    if (t < 0) continue;
-                    ep.push_back((uint32_t) t);
-                    const char *c = day["condition"].as<const char *>();
-                    cond.push_back(c ? c : "");
-                    hi.push_back(day["temperature"].is<float>() ? day["temperature"].as<float>() : NAN);
-                    lo.push_back(day["templow"].is<float>() ? day["templow"].as<float>() : NAN);
-                  }
-                } else {
-                  // twice_daily: pair each daytime entry (high + condition) with the following night entry (low).
-                  for (JsonObjectConst entry : arr) {
-                    int64_t t = parse_iso(entry["datetime"].as<const char *>());
-                    if (t < 0) continue;
-                    if (!entry["is_daytime"].is<bool>()) continue;
-                    bool is_day = entry["is_daytime"].as<bool>();
-                    float temp = entry["temperature"].is<float>() ? entry["temperature"].as<float>() : NAN;
-                    if (is_day) {
-                      if (ep.size() >= 4) break;
-                      ep.push_back((uint32_t) t);
-                      const char *c = entry["condition"].as<const char *>();
-                      cond.push_back(c ? c : "");
-                      hi.push_back(temp);
-                      lo.push_back(NAN);
-                    } else if (!ep.empty() && std::isnan(lo.back())) {
-                      lo.back() = temp;
-                      if (ep.size() >= 4) break;
+            # Keep homeassistant.action in a parameterless script so it instantiates
+            # HomeAssistantServiceCallAction<> and shares call_id_counter with
+            # zero-arg actions in device YAML; serialize in-flight requests so
+            # globals can validate the delayed on_success response.
+            - if:
+                condition:
+                  lambda: |-
+                    id(wx_fc_latest_seq)++;
+                    if (id(wx_fc_in_flight) && (millis() - id(wx_fc_in_flight_at) < 55000UL)) {
+                      id(wx_fc_pending) = true;
+                      return false;
                     }
-                  }
-                }
-                ESP_LOGI("weather", "Forecast: %u days", (unsigned) ep.size());
-                id(weather_draw_forecast)->execute();
-          on_error:
-            - lambda: 'ESP_LOGW("weather", "Forecast request failed: %s", error.c_str());'
+                    id(wx_fc_in_flight) = true;
+                    id(wx_fc_in_flight_at) = millis();
+                    id(wx_fc_last_fetch) = millis();
+                    id(wx_fc_req_gen) = id(wx_fc_gen);
+                    id(wx_fc_req_seq) = id(wx_fc_latest_seq);
+                    id(wx_fc_req_daily) = (id(wx_supported_features) & 1) != 0;
+                    id(wx_fc_pending) = false;
+                    return true;
+                then:
+                  - homeassistant.action:
+                      action: weather.get_forecasts
+                      data:
+                        entity_id: !lambda "return id(wx_boot_entity);"
+                        type: !lambda 'return id(wx_fc_req_daily) ? "daily" : "twice_daily";'
+                      capture_response: true
+                      on_success:
+                        - lambda: |-
+                            id(wx_fc_in_flight) = false;
+                            if (!id(wx_has_supported_features) || (id(wx_supported_features) & 5) == 0 ||
+                                id(wx_fc_req_gen) != id(wx_fc_gen) ||
+                                id(wx_fc_req_seq) != id(wx_fc_latest_seq) ||
+                                id(wx_fc_req_daily) != ((id(wx_supported_features) & 1) != 0)) {
+                              ESP_LOGD("weather",
+                                       "Dropping stale forecast response (req_gen=%u, cur_gen=%u, req_seq=%u, cur_seq=%u)",
+                                       (unsigned) id(wx_fc_req_gen), (unsigned) id(wx_fc_gen),
+                                       (unsigned) id(wx_fc_req_seq), (unsigned) id(wx_fc_latest_seq));
+                            } else {
+                              auto parse_iso = [](const char *s) -> int64_t {
+                                if (s == nullptr) return -1;
+                                std::string str(s);
+                                int Y, M, D, h = 0, m = 0, sec = 0;
+                                if (sscanf(s, "%d-%d-%dT%d:%d:%d", &Y, &M, &D, &h, &m, &sec) < 3) return -1;
+                                Y -= M <= 2;
+                                int era = (Y >= 0 ? Y : Y - 399) / 400;
+                                unsigned yoe = (unsigned) (Y - era * 400);
+                                unsigned doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1;
+                                unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+                                int64_t days = (int64_t) era * 146097 + (int64_t) doe - 719468;
+                                int64_t t = days * 86400 + h * 3600 + m * 60 + sec;
+                                size_t p = str.find_first_of("+-Z", 19);
+                                if (p != std::string::npos && str[p] != 'Z') {
+                                  int oh = 0, om = 0;
+                                  sscanf(s + p + 1, "%d:%d", &oh, &om);
+                                  int off = oh * 3600 + om * 60;
+                                  t -= str[p] == '+' ? off : -off;
+                                }
+                                return t;
+                              };
+                              JsonArrayConst arr = response[id(wx_boot_entity).c_str()]["forecast"];
+                              auto &ep = id(wx_fc_epoch);
+                              auto &cond = id(wx_fc_cond);
+                              auto &hi = id(wx_fc_hi);
+                              auto &lo = id(wx_fc_lo);
+                              ep.clear(); cond.clear(); hi.clear(); lo.clear();
+                              if (id(wx_fc_req_daily)) {
+                                for (JsonObjectConst day : arr) {
+                                  if (ep.size() >= 4) break;
+                                  int64_t t = parse_iso(day["datetime"].as<const char *>());
+                                  if (t < 0) continue;
+                                  ep.push_back((uint32_t) t);
+                                  const char *c = day["condition"].as<const char *>();
+                                  cond.push_back(c ? c : "");
+                                  hi.push_back(day["temperature"].is<float>() ? day["temperature"].as<float>() : NAN);
+                                  lo.push_back(day["templow"].is<float>() ? day["templow"].as<float>() : NAN);
+                                }
+                              } else {
+                                // twice_daily: pair each daytime entry (high + condition) with the following night entry (low).
+                                for (JsonObjectConst entry : arr) {
+                                  int64_t t = parse_iso(entry["datetime"].as<const char *>());
+                                  if (t < 0) continue;
+                                  if (!entry["is_daytime"].is<bool>()) continue;
+                                  bool is_day = entry["is_daytime"].as<bool>();
+                                  float temp = entry["temperature"].is<float>() ? entry["temperature"].as<float>() : NAN;
+                                  if (is_day) {
+                                    if (ep.size() >= 4) break;
+                                    ep.push_back((uint32_t) t);
+                                    const char *c = entry["condition"].as<const char *>();
+                                    cond.push_back(c ? c : "");
+                                    hi.push_back(temp);
+                                    lo.push_back(NAN);
+                                  } else if (!ep.empty() && std::isnan(lo.back())) {
+                                    lo.back() = temp;
+                                    if (ep.size() >= 4) break;
+                                  }
+                                }
+                              }
+                              ESP_LOGI("weather", "Forecast: %u days", (unsigned) ep.size());
+                              id(weather_draw_forecast)->execute();
+                            }
+                            if (id(wx_fc_pending)) {
+                              id(wx_fc_pending) = false;
+                              if (id(wx_has_supported_features) && (id(wx_supported_features) & 5) != 0) {
+                                id(weather_fetch_forecast)->execute();
+                              }
+                            }
+                      on_error:
+                        - lambda: |-
+                            id(wx_fc_in_flight) = false;
+                            ESP_LOGW("weather", "Forecast request failed: %s", error.c_str());
+                            if (id(wx_fc_pending)) {
+                              id(wx_fc_pending) = false;
+                              if (id(wx_has_supported_features) && (id(wx_supported_features) & 5) != 0) {
+                                id(weather_fetch_forecast)->execute();
+                              }
+                            }
 
   - id: weather_draw_forecast
     then:
