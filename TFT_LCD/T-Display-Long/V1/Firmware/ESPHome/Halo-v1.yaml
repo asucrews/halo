@@ -70,7 +70,7 @@ packages:
   core: !include Halo-v1-Core.yaml
 
   # Weather page. Must come after core so the AirQ page stays first.
-  # Set substitutions.weather_entity_id in your device YAML (default weather.forecast_home).
+  # Configure the entity at runtime via "Weather Entity" (initial default: substitutions.weather_entity_id).
   weather: !include packages/features/weather/weather_ha.yaml
   # Dims the backlight and ring at night (Night Mode select).
   night_mode: !include packages/features/night_mode/night_mode.yaml
