@@ -521,7 +521,16 @@ script:
                                 }
                                 return t;
                               };
-                              JsonArrayConst arr = response[id(wx_boot_entity).c_str()]["forecast"];
+                              const char *entity = id(wx_boot_entity).c_str();
+                              // HA's ESPHome integration wraps action responses in {"response": ...};
+                              // fall back to the unwrapped shape for older HA cores.
+                              JsonObjectConst entity_obj;
+                              if (response["response"][entity].is<JsonObjectConst>()) {
+                                entity_obj = response["response"][entity].as<JsonObjectConst>();
+                              } else if (response[entity].is<JsonObjectConst>()) {
+                                entity_obj = response[entity].as<JsonObjectConst>();
+                              }
+                              JsonArrayConst arr = entity_obj["forecast"];
                               bool has_entry = false;
                               bool reply_is_daily = true;
                               for (JsonObjectConst entry : arr) {
@@ -533,6 +542,18 @@ script:
                               bool want_daily = (id(wx_supported_features) & 1) != 0;
                               if (!has_entry) {
                                 ESP_LOGW("weather", "Forecast response has no data; keeping existing forecast");
+                                std::string keys;
+                                int nkeys = 0;
+                                for (JsonPairConst kv : response) {
+                                  if (nkeys >= 6) {
+                                    keys += ", ...";
+                                    break;
+                                  }
+                                  if (nkeys > 0) keys += ", ";
+                                  keys += kv.key().c_str() ? kv.key().c_str() : "(null)";
+                                  nkeys++;
+                                }
+                                ESP_LOGD("weather", "Forecast response top-level keys: [%s]", keys.c_str());
                               } else if (reply_is_daily != want_daily) {
                                 ESP_LOGD("weather", "Dropping forecast response: content is %s, expected %s",
                                          reply_is_daily ? "daily" : "twice_daily",
