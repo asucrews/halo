@@ -39,8 +39,9 @@ in firmware on branch `feat/community-adoption`.
 
 - **Computed AQI** on the display is the on-device US EPA PM2.5 banding used
   by the LVGL UI.
-- **NowCast AQI** is the native ESPHome `aqi` platform (PM2.5 + PM10) for
-  Home Assistant — it does not replace the display math.
+- **Combined AQI** is the native ESPHome `aqi` platform: the instantaneous
+  AQI of the worse of PM2.5 and PM10 (not a NowCast average), for Home
+  Assistant. It does not replace the display math.
 
 ## Offline history
 

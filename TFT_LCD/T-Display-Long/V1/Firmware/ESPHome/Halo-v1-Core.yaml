@@ -698,10 +698,11 @@ sensor:
               if (x <= 300) return lv_color_hex(0x800080);  // Purple
               return lv_color_hex(0x800000);                // Maroon
 
-  # Native US EPA NowCast alongside the on-device EPA PM2.5 AQI used by the UI.
+  # Instantaneous AQI of the worse of PM2.5 and PM10 (not a NowCast average),
+  # alongside the on-device PM2.5 AQI used by the UI.
   - platform: aqi
-    name: "NowCast AQI"
-    id: nowcast_aqi
+    name: "Combined AQI"
+    id: combined_aqi
     pm_2_5: pm_2_5
     pm_10_0: pm_10_0
     calculation_type: AQI
