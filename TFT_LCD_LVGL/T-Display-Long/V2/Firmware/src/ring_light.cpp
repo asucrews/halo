@@ -159,7 +159,8 @@ void RingLight::render(uint32_t now, bool startupRainbow) {
   }
 
   if (effect_ == RingEffect::Pulse) {
-    float phase = (now % 2000) / 2000.0f;
+    // 1.33 s per breath (was 2 s): 50% faster.
+    float phase = (now % 1333) / 1333.0f;
     float wave = 0.5f - 0.5f * cosf(phase * 6.2831853f);
     uint8_t scale = (uint8_t)(brightness_ * (0.20f + 0.80f * wave));
     for (int i = 0; i < RING_LED_COUNT; i++) setPixel(i, red_, green_, blue_, scale);
@@ -167,7 +168,8 @@ void RingLight::render(uint32_t now, bool startupRainbow) {
   }
 
   if (effect_ == RingEffect::Scan) {
-    int pos = (int)((now / 80) % RING_LED_COUNT);
+    // One step every 53 ms (was 80 ms): 50% faster.
+    int pos = (int)(((uint64_t)now * 3 / 160) % RING_LED_COUNT);
     for (int i = 0; i < RING_LED_COUNT; i++) {
       bool on = i == pos || i == (pos + 1) % RING_LED_COUNT;
       setPixel(i, red_, green_, blue_, on ? brightness_ : 0);
@@ -177,9 +179,9 @@ void RingLight::render(uint32_t now, bool startupRainbow) {
 
   if (effect_ == RingEffect::Twinkle) {
     for (int i = 0; i < RING_LED_COUNT; i++) {
-      twinkle_[i] = twinkle_[i] > 12 ? twinkle_[i] - 12 : 0;
+      twinkle_[i] = twinkle_[i] > 18 ? twinkle_[i] - 18 : 0;  // fades 50% faster (was 12)
     }
-    if ((esp_random() % 100) < 8) twinkle_[esp_random() % RING_LED_COUNT] = 255;
+    if ((esp_random() % 100) < 12) twinkle_[esp_random() % RING_LED_COUNT] = 255;  // sparks 50% more often (was 8)
     for (int i = 0; i < RING_LED_COUNT; i++) {
       uint8_t scale = (uint8_t)((brightness_ * twinkle_[i]) / 255);
       setPixel(i, red_, green_, blue_, scale);
@@ -189,7 +191,7 @@ void RingLight::render(uint32_t now, bool startupRainbow) {
 
   if (effect_ == RingEffect::ColorWipe) {
     static const uint8_t colors[3][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}};
-    uint32_t step = now / 60;
+    uint32_t step = (uint32_t)((uint64_t)now * 3 / 120);  // one LED every 40 ms (was 60 ms)
     int color = (step / RING_LED_COUNT) % 3;
     int lit = step % RING_LED_COUNT;
     for (int i = 0; i < RING_LED_COUNT; i++) {
@@ -287,6 +289,19 @@ void RingLight::worker() {
   core_ = (uint8_t)xPortGetCoreID();
   Serial.printf("ring rmt %u Hz core %u\n", rmtHz_, core_);
 
+  // GPIO43 is also UART0 TX, so the ROM and bootloader's startup text reaches the ring as pixel
+  // data and leaves a couple of LEDs lit. pump() sends nothing until Wi-Fi is up, which would
+  // leave them on for several seconds. Send an all-black frame now, before the Wi-Fi join,
+  // twice in case the first one is cut short by the LEDs' latch time.
+  if (g_rmtReady) {
+    memset(buffer_, 0, sizeof(buffer_));
+    for (int i = 0; i < 2; i++) {
+      show();
+      vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    memcpy(shown_, buffer_, sizeof(buffer_));
+  }
+
   TickType_t wake = xTaskGetTickCount();
   for (;;) {
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(20));
@@ -336,7 +351,7 @@ void RingLight::pump() {
   }
 
   cleared_ = false;
-  if (effect_ == RingEffect::Rainbow) phase_ += 256;
+  if (effect_ == RingEffect::Rainbow) phase_ += 384;  // 3.4 s per cycle (was 5.1 s)
   render(now, false);
   commit();
 }
