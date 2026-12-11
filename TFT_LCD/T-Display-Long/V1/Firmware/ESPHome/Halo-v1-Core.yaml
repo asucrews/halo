@@ -8,6 +8,7 @@ substitutions:
   c_fair: "0xFFFF00"
   c_poor: "0xFF7F00"
   c_bad: "0xFF0000"
+  c_unknown: "0x808080"  # no reading
 
 # Project metadata must live here (not only in Halo-v1.yaml) so HA devices that
 # pull leaf packages without Halo-v1.yaml still report the HALO release version.
@@ -680,6 +681,7 @@ sensor:
         - lvgl.label.update:
             id: aqi_value
             text: !lambda |-
+              if (std::isnan(x)) return "--";
               if (id(pm_2_5).state > 500.4f) return "EVAC";
               if (id(pm_2_5).state > 325.4f) return "500+";
               static char buffer[10];
@@ -688,6 +690,7 @@ sensor:
         - lvgl.widget.update:
             id: aqi_widget
             bg_color: !lambda |-
+              if (std::isnan(x)) return lv_color_hex(${c_unknown});
               if (x <= 50) return lv_color_hex(0x76fa76);   // Green
               if (x <= 100) return lv_color_hex(0xFFFF00);  // Yellow
               if (x <= 150) return lv_color_hex(0xFFA500);  // Orange
@@ -1040,6 +1043,11 @@ sensor:
                 {125.5f, 225.4f, 201.0f, 300.0f},
                 {225.5f, 325.4f, 301.0f, 500.0f},
               };
+              // No PM2.5 reading: publish none rather than the top of the scale.
+              if (std::isnan(x)) {
+                id(computed_halo_aqi).publish_state(NAN);
+                return;
+              }
               float c = std::max(x, 0.0f);
               float aqi = 500.0f;  // above 325.4 µg/m³ is beyond the AQI scale
               for (const auto &b : bps) {
@@ -1102,10 +1110,12 @@ sensor:
           - lvgl.label.update:
               id: voc_value
               text: !lambda |-
+                if (std::isnan(x)) return "--";
                 static char buffer[10];
                 snprintf(buffer, sizeof(buffer), "%3d", (int)x);
                 return buffer;
               text_color: !lambda |-
+                if (std::isnan(x)) return lv_color_hex(${c_unknown});
                 return lv_color_hex(x < 150 ? ${c_good} : x <= 250 ? ${c_fair} : x <= 400 ? ${c_poor} : ${c_bad});
     nox_index:
       name: "SEN55 NOX"
@@ -1155,7 +1165,9 @@ text_sensor:
     id: voc_quality
     icon: mdi:air-filter
     lambda: |-
-      if (id(sen55_voc).state < 80) {
+      if (std::isnan(id(sen55_voc).state)) {
+        return std::string("Unknown");}
+      else if (id(sen55_voc).state < 80) {
         return std::string("Improved");} 
       else if (id(sen55_voc).state < 150) {
         return std::string("Normal");} 
