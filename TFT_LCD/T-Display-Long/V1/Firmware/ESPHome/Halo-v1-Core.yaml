@@ -576,13 +576,12 @@ script:
 
 number:
   - platform: template
-    # Self-heating correction subtracted from the averaged SEN55 + BME280
-    # temperature. Set it with the calibrate_temperature action (HA) or by
+    # Self-heating correction subtracted from the SEN55 temperature. Set it with the calibrate_temperature action (HA) or by
     # holding the TEMP row.
     name: Temperature Offset
     id: room_temperature_offset
     restore_value: true
-    initial_value: 2.3
+    initial_value: 1.6
     min_value: -20.0
     max_value: 20.0
     entity_category: "CONFIG"
@@ -868,14 +867,14 @@ sensor:
     i2c_id: lily_i2c
     address: 0x75
 
-  # Room temperature / humidity from the three on-board sensors.
-  # The SEN55, BME280 and SCD40 sit inside the case and read a few degrees
-  # above the room (ESP32, display and ring heat). The median temperature is
-  # taken (so one sensor that is off or missing is ignored) and
-  # "Temperature Offset" is subtracted. Humidity is corrected physically: the
-  # water vapour each sensor measures is converted to relative humidity at the
-  # corrected room temperature (Magnus formula, median across sensors), then "Humidity Offset" is
-  # applied. Calibrate against a trusted room sensor with the
+  # Room temperature / humidity from the SEN55.
+  # The SEN55 sits inside the case and reads a little above the room (ESP32,
+  # display and ring heat), but closer to it and steadier than the BME280 and
+  # SCD40, which read hotter. "Temperature Offset" is subtracted. Humidity is
+  # corrected physically: the water vapour the SEN55 measures is converted to
+  # relative humidity at the corrected room temperature (Magnus formula), then
+  # "Humidity Offset" is applied. With no SEN55 reading both are NaN, not a
+  # hotter sensor's. Calibrate against a trusted room sensor with the
   # calibrate_temperature / calibrate_humidity actions.
   - platform: template
     name: "Temperature"
@@ -886,14 +885,9 @@ sensor:
     accuracy_decimals: 1
     update_interval: 10s
     lambda: |-
-      // Median of the available sensors (mean of two, or the only one).
-      float v[3]; int n = 0;
-      for (float t : {id(sen55_temperature).state, id(bme280_temperature).state, id(scd40_temperature).state})
-        if (!std::isnan(t)) v[n++] = t;
-      if (n == 0) return NAN;
-      std::sort(v, v + n);
-      float mid = (n % 2) ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0f;
-      return mid - id(room_temperature_offset).state;
+      float t = id(sen55_temperature).state;
+      if (std::isnan(t)) return NAN;
+      return t - id(room_temperature_offset).state;
     on_value:
       then:
         - if:
@@ -915,6 +909,7 @@ sensor:
         - lvgl.label.update:
             id: temperature_value
             text: !lambda |-
+              if (std::isnan(x)) return "--";
               static char buffer[10];
               auto unit = id(display_temperature_unit).current_option();
               if (unit == "Fahrenheit")
@@ -926,6 +921,7 @@ sensor:
               return buffer;
             # °C: 18-24 comfortable, 16-27 slightly off, 10-30 moderately off, else extreme
             text_color: !lambda |-
+              if (std::isnan(x)) return lv_color_hex(${c_unknown});
               if (x >= 18 && x <= 24) return lv_color_hex(${c_good});
               if (x >= 16 && x <= 27) return lv_color_hex(${c_fair});
               if (x >= 10 && x <= 30) return lv_color_hex(${c_poor});
@@ -941,35 +937,25 @@ sensor:
     lambda: |-
       // Saturation vapour pressure (hPa), Magnus formula.
       auto es = [](float t) { return 6.112f * expf(17.62f * t / (243.12f + t)); };
-      auto median = [](float *v, int n) {
-        std::sort(v, v + n);
-        return (n % 2) ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0f;
-      };
-      const float pairs[3][2] = {{id(sen55_temperature).state, id(sen55_humidity).state},
-                                 {id(bme280_temperature).state, id(bme280_humidity).state},
-                                 {id(scd40_temperature).state, id(scd40_humidity).state}};
-      // Each sensor's actual water vapour pressure, and its temperature.
-      float t[3], e[3]; int n = 0;
-      for (auto &p : pairs) {
-        if (std::isnan(p[0]) || std::isnan(p[1])) continue;
-        t[n] = p[0];
-        e[n] = p[1] / 100.0f * es(p[0]);
-        n++;
-      }
-      if (n == 0) return NAN;
-      float room_t = median(t, n) - id(room_temperature_offset).state;
-      float rh = 100.0f * median(e, n) / es(room_t) - id(room_humidity_offset).state;
+      float t = id(sen55_temperature).state;
+      float h = id(sen55_humidity).state;
+      if (std::isnan(t) || std::isnan(h)) return NAN;
+      // The SEN55's actual water vapour pressure, at the corrected room temperature.
+      float room_t = t - id(room_temperature_offset).state;
+      float rh = 100.0f * (h / 100.0f * es(t)) / es(room_t) - id(room_humidity_offset).state;
       return std::clamp(rh, 0.0f, 100.0f);
     on_value:
       then:
         - lvgl.label.update:
             id: rh_value
             text: !lambda |-
+              if (std::isnan(x)) return "--";
               static char buffer[10];
               snprintf(buffer, sizeof(buffer), "%d", (int)x);
               return buffer;
             # %: 30-50 optimal, 20-60 slightly off, 10-70 moderately off, else hazardous
             text_color: !lambda |-
+              if (std::isnan(x)) return lv_color_hex(${c_unknown});
               if (x >= 30 && x <= 50) return lv_color_hex(${c_good});
               if (x >= 20 && x <= 60) return lv_color_hex(${c_fair});
               if (x >= 10 && x <= 70) return lv_color_hex(${c_poor});
