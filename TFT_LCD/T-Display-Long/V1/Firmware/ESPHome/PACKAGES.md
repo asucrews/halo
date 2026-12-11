@@ -120,9 +120,9 @@ same offsets.
 
 **MiCS-4514 readings are relative to boot.** The sensor's clean-air reference
 is its first reading after warm-up. At that reference the conversion gives
-CO 4.2 ppm, NO2 0.164 ppm and ethanol 1.52 ppm; those are subtracted, so 0
-means "no change since boot" and values rise only when the sensor reacts.
-H2, methane and ammonia already read 0 there. The CO / NO2 / Ethanol offsets
+CO 4.2 ppm, NO2 0.164 ppm, ethanol 1.52 ppm and ammonia 0.9 ppm; those are
+subtracted, so 0 means "no change since boot" and values rise only when the
+sensor reacts. H2 and methane already read 0 there. The CO / NO2 / Ethanol offsets
 fine-tune on top. Restart the device in clean air to reset the reference.
 
 ### Weather

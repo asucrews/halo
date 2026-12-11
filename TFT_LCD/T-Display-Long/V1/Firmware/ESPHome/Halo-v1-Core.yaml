@@ -844,6 +844,11 @@ sensor:
       name: Ammonia
       id: "nh3"
       filters:
+        # 0.9 ppm = reading at the boot-time reference (see NO2 above). The
+        # driver only cuts to 0 above 98 % of it, so a small drift jumped to ~1.
+        - lambda: return x - 0.9f;
+        - clamp:
+            min_value: 0
         - sliding_window_moving_average: *mics_avg
       on_value:
         then:
