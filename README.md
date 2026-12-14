@@ -153,7 +153,7 @@ Plug the USB-C port into the computer. If the installer cannot see the board, ho
 
 ### Calibration & packages
 
-- Sensor calibration (CO₂ ASC, SEN55 heat offsets, fan clean, NowCast): see [`TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/CALIBRATION.md`](TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/CALIBRATION.md)
+- Sensor calibration (CO₂ ASC, SEN55 heat offsets, fan clean, Combined AQI): see [`TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/CALIBRATION.md`](TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/CALIBRATION.md)
 - Optional modular packages (BLE stub, offline AQI history, weather, WireGuard): see [`TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/PACKAGES.md`](TFT_LCD/T-Display-Long/V1/Firmware/ESPHome/PACKAGES.md)
 
 ---

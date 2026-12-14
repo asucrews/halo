@@ -106,13 +106,13 @@ the panel or press Done to close. These are the same offsets as the HA number
 entities.
 
 **Temperature and humidity.** The SEN55, BME280 and SCD40 all sit inside the
-case and read a few degrees above the room. The main **Temperature** and
-**Humidity** entities (and the screen) combine them: the median of the three
-temperatures is taken (one sensor that is off or missing is ignored) and
-**Temperature Offset** (default 2.3 °C) is subtracted; humidity is
-recalculated at that corrected temperature from the median water vapour the
-sensors measure, then **Humidity Offset** is applied. The raw SEN55 / BME280 /
-SCD40 readings stay available as diagnostic entities. To calibrate against a room
+case and read a few degrees above the room; the BME280 and SCD40 read hotter
+than the SEN55. The main **Temperature** and **Humidity** entities (and the
+screen) use the SEN55 only: **Temperature Offset** (default 1.6 °C) is
+subtracted; humidity is recalculated at that corrected temperature from the
+water vapour the SEN55 measures, then **Humidity Offset** is applied. If the
+SEN55 has no reading they are unknown and the screen shows "--". The raw
+SEN55 / BME280 / SCD40 readings stay available as diagnostic entities. To calibrate against a room
 sensor you trust, call the device's `calibrate_temperature` action with the
 actual temperature (in the Display Temperature Unit, °F by default) and
 `calibrate_humidity` with the actual %. Holding the TEMP / RH rows adjusts the
@@ -120,9 +120,9 @@ same offsets.
 
 **MiCS-4514 readings are relative to boot.** The sensor's clean-air reference
 is its first reading after warm-up. At that reference the conversion gives
-CO 4.2 ppm, NO2 0.164 ppm and ethanol 1.52 ppm; those are subtracted, so 0
-means "no change since boot" and values rise only when the sensor reacts.
-H2, methane and ammonia already read 0 there. The CO / NO2 / Ethanol offsets
+CO 4.2 ppm, NO2 0.164 ppm, ethanol 1.52 ppm and ammonia 0.9 ppm; those are
+subtracted, so 0 means "no change since boot" and values rise only when the
+sensor reacts. H2 and methane already read 0 there. The CO / NO2 / Ethanol offsets
 fine-tune on top. Restart the device in clean air to reset the reference.
 
 ### Weather
