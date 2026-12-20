@@ -1,7 +1,7 @@
 #Define Project
 substitutions:
   name: halo
-  version: "26.12.10.1"
+  version: "26.12.20.1"
   device_description: ${name} - v${version}.
   # Display status colours (0xRRGGBB) shared by the sensor label lambdas.
   c_good: "0x00FF00"
@@ -44,7 +44,7 @@ spi:
 captive_portal:
 
 # Disable modem sleep — QSPI/AMOLED panels can blank after long uptime with default power save.
-# use_psram: move Wi-Fi buffers out of internal SRAM (helps LED bitbang under load).
+# use_psram: move Wi-Fi buffers out of internal SRAM.
 wifi:
   power_save_mode: none
   use_psram: true
@@ -1178,9 +1178,11 @@ text_sensor:
 
 light:
   # Halo ring: Adafruit #4892 / OPSCO SK68XX-EC3210F on GPIO47 (11 LEDs, GRB).
-  # Stock esp32_rmt_led_strip flickers with Wi-Fi on ESP32-S3; ws2812_bitbang
-  # IRQ-masks both cores for the ~330 µs frame (Adafruit NeoPixel approach).
-  - platform: ws2812_bitbang
+  # Buffer the full 264-bit frame with DMA to avoid refills during Wi-Fi activity.
+  - platform: esp32_rmt_led_strip
+    chipset: SK6812
+    use_dma: true
+    rmt_symbols: 512
     name: Halo
     id: rgb_light
     rgb_order: GRB
