@@ -59,7 +59,7 @@ lvgl:
             long_mode: WRAP
             text_font: montserrat_18
             text_color: my_white
-            text_line_space: 8
+            text_line_space: 4
             id: device_info
             text: "..."
 
@@ -93,7 +93,9 @@ script:
             text.clear();
             text += "FIRMWARE\n  ${version}\n";
             text += "ESPHOME\n  " ESPHOME_VERSION "\n";
-            text += "IP\n  " + id(device_ip).state + "\n";
+            text += "HOSTNAME\n  ";
+            text += App.get_name().c_str();
+            text += "\nIP\n  " + id(device_ip).state + "\n";
             text += "WI-FI\n  " + id(device_ssid).state + "\n";
             text += std::string("SIGNAL\n  ") + rssi_s + "\n";
             text += std::string("UPTIME\n  ") + up + "\n";
