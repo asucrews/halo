@@ -1,18 +1,15 @@
-"""
-Halo offline AQI history ingest for AppDaemon.
-
-Listens for ``esphome.aqi_history_batch`` events fired by the device and
-imports hourly statistics via the Home Assistant WebSocket API
-(``recorder/import_statistics`` — HA 2026.x).
-
-Configure statistic entity IDs in apps.yaml / halo_sensor_history.yaml —
-do not hard-code a specific MAC-suffixed device.
-"""
+"""Import offline Halo samples as dedicated hourly Home Assistant statistics."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import math
+import re
+import sqlite3
+import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import aiohttp
 import appdaemon.plugins.hass.hassapi as hass
@@ -39,121 +36,142 @@ DEFAULT_SENSORS = [
 ]
 
 
+def aggregate(path, device, rows, sensors):
+    """Commit samples once, then recompute affected UTC hours across retries."""
+    now = time.time()
+    samples = []
+    hours = set()
+    for row in rows:
+        ts = row["ts"]
+        if type(ts) is not int or not 1609459200 <= ts <= now + 300:
+            raise ValueError("Invalid sample time")
+        hours.add(ts - ts % 3600)
+        for key, statistic_id, unit in sensors:
+            value = row.get(key)
+            if value is None:
+                continue
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ValueError("Invalid sensor reading")
+            samples.append((device, statistic_id, ts, value))
+    result = {}
+    db = sqlite3.connect(path)
+    try:
+        with db:
+            db.execute("""CREATE TABLE IF NOT EXISTS samples (
+                device TEXT, statistic TEXT, ts INTEGER, value REAL,
+                PRIMARY KEY(device, statistic, ts))""")
+            db.executemany("INSERT OR IGNORE INTO samples VALUES (?,?,?,?)", samples)
+            # Retain overlap for backlogs spanning multiple reconnects.
+            db.execute("DELETE FROM samples WHERE ts < ?", (min(hours) - 14 * 86400,))
+            for key, statistic_id, unit in sensors:
+                stats = []
+                for start in sorted(hours):
+                    mean, low, high = db.execute(
+                        """SELECT avg(value), min(value), max(value) FROM samples
+                           WHERE device=? AND statistic=? AND ts>=? AND ts<?""",
+                        (device, statistic_id, start, start + 3600),
+                    ).fetchone()
+                    if mean is not None:
+                        stats.append({
+                            "start": datetime.fromtimestamp(start, timezone.utc).isoformat(),
+                            "mean": mean, "min": low, "max": high,
+                        })
+                if stats:
+                    result[statistic_id] = (unit, stats)
+    finally:
+        db.close()
+    return result
+
+
 class HaloSensorHistory(hass.Hass):
     def initialize(self):
-        self._device_filter = self.args.get("device_filter")
-        self._ha_url = self.args["ha_url"].rstrip("/")
-        self._ha_token = self.args["ha_token"]
-        self._ws_url = (
-            self._ha_url.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
-            + "/api/websocket"
-        )
+        self._device = self.args["device_filter"]
+        self._ack = self.args["ack_service"]
+        if not self._device or not re.fullmatch(r"esphome\.[a-z0-9_]+_acknowledge_history", self._ack):
+            raise ValueError("Set device_filter and the matching ESPHome acknowledgment service")
+        self._path = Path(self.args["history_db"])
+        self._lock = asyncio.Lock()
         self._sensors = []
-        for key, arg_name, unit in DEFAULT_SENSORS:
-            entity = self.args.get(arg_name) or (
-                self.args.get("statistic_id") if key == "q" else None
-            )
+        for key, arg, unit in DEFAULT_SENSORS:
+            entity = self.args.get(arg) or (self.args.get("statistic_id") if key == "q" else None)
             if entity:
+                if not re.fullmatch(r"halo:[a-z0-9_]+", entity):
+                    raise ValueError("Use dedicated halo: statistic IDs for offline history")
                 self._sensors.append((key, entity, unit))
-
-        if not self._sensors:
-            self.log(
-                "No statistic_id_* entities configured — set at least statistic_id (AQI).",
-                level="ERROR",
-            )
-            return
-
-        self.listen_event(self.handle_batch, self.args.get("event_type", "esphome.aqi_history_batch"))
-        self.log(f"Listening for AQI history batches (sensors={len(self._sensors)})")
+        if not self._sensors or len({s[1] for s in self._sensors}) != len(self._sensors):
+            raise ValueError("Configure at least one statistic and use distinct IDs")
+        self._ha_token = self.args["ha_token"]
+        self._ws_url = self.args["ha_url"].rstrip("/").replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/api/websocket"
+        self.listen_event(self.handle_batch, "esphome.halo_history_v2")
 
     async def handle_batch(self, event_name, data, kwargs):
-        device = data.get("device", "unknown")
-        if self._device_filter and device != self._device_filter:
+        if data.get("device") != self._device:
             return
-
         try:
-            readings = json.loads(data.get("readings", "[]"))
+            token = data["batch_id"]
+            rows = json.loads(data["readings"])
+            if not isinstance(rows, list) or not 1 <= len(rows) <= 24:
+                raise ValueError("Invalid batch size")
+            if not re.fullmatch(r"[0-9]+-[0-9]+", token) or token.split("-")[0] != str(rows[0]["ts"]):
+                raise ValueError("Invalid batch identifier")
+            async with self._lock:
+                stats = await asyncio.to_thread(aggregate, self._path, self._device, rows, self._sensors)
+                await asyncio.wait_for(self._import(stats, token), timeout=25)
         except Exception as exc:
-            self.log(f"[{device}] Bad readings JSON: {exc}", level="ERROR")
-            return
-        if not readings:
-            return
+            self.log(f"History import unconfirmed ({type(exc).__name__}), awaiting retry", level="ERROR")
 
-        sensor_stats = {}
-        for key, statistic_id, unit in self._sensors:
-            buckets = {}
-            for row in readings:
-                val = row.get(key)
-                if val is None:
-                    continue
-                try:
-                    val = float(val)
-                    dt = datetime.fromtimestamp(int(row["ts"]), tz=timezone.utc)
-                    hour = dt.replace(minute=0, second=0, microsecond=0).isoformat()
-                    bucket = buckets.setdefault(hour, {"sum": 0.0, "count": 0, "min": val, "max": val})
-                    bucket["sum"] += val
-                    bucket["count"] += 1
-                    bucket["min"] = min(bucket["min"], val)
-                    bucket["max"] = max(bucket["max"], val)
-                except Exception:
-                    continue
-            if buckets:
-                sensor_stats[key] = (
-                    statistic_id,
-                    unit,
-                    [
-                        {
-                            "start": iso,
-                            "mean": b["sum"] / b["count"],
-                            "min": b["min"],
-                            "max": b["max"],
-                        }
-                        for iso, b in sorted(buckets.items())
-                    ],
-                )
-
-        if not sensor_stats:
-            return
-
-        try:
-            await self._import_via_websocket(device, sensor_stats)
-        except Exception as exc:
-            self.log(f"[{device}] Import failed: {exc}", level="ERROR")
-
-    async def _import_via_websocket(self, device: str, sensor_stats: dict) -> None:
-        msg_id = 1
+    async def _import(self, stats, token):
         async with aiohttp.ClientSession() as session:
             async with session.ws_connect(self._ws_url) as ws:
-                opening = await ws.receive_json()
-                if opening.get("type") != "auth_required":
-                    raise RuntimeError(f"Unexpected WS open: {opening}")
+                if (await ws.receive_json()).get("type") != "auth_required":
+                    raise RuntimeError("Unexpected WebSocket handshake")
                 await ws.send_json({"type": "auth", "access_token": self._ha_token})
-                auth = await ws.receive_json()
-                if auth.get("type") != "auth_ok":
-                    raise RuntimeError(f"WS auth failed: {auth}")
+                if (await ws.receive_json()).get("type") != "auth_ok":
+                    raise RuntimeError("Authentication failed")
 
-                for key, (statistic_id, unit, stats) in sensor_stats.items():
-                    await ws.send_json(
-                        {
-                            "id": msg_id,
-                            "type": "recorder/import_statistics",
-                            "metadata": {
-                                "statistic_id": statistic_id,
-                                "source": "recorder",
-                                "unit_of_measurement": unit,
-                                "has_mean": True,
-                                "has_sum": False,
-                                "name": None,
-                            },
-                            "stats": stats,
-                        }
-                    )
-                    result = await ws.receive_json()
-                    if result.get("success") is False:
-                        self.log(
-                            f"[{device}] Failed {statistic_id}: {result.get('error', result)}",
-                            level="ERROR",
-                        )
-                    else:
-                        self.log(f"[{device}] Imported {len(stats)} pts → {statistic_id}")
+                msg_id = 0
+
+                async def request(command, **payload):
+                    nonlocal msg_id
                     msg_id += 1
+                    await ws.send_json({"id": msg_id, "type": command, **payload})
+                    reply = await ws.receive_json()
+                    if reply.get("id") != msg_id or reply.get("success") is not True:
+                        raise RuntimeError("Request rejected")
+                    return reply.get("result")
+
+                for statistic_id, (unit, values) in stats.items():
+                    await request("recorder/import_statistics", metadata={
+                        "statistic_id": statistic_id, "source": "halo",
+                        "name": statistic_id.split(":")[1].replace("_", " "),
+                        "unit_of_measurement": unit, "unit_class": None,
+                        "mean_type": 1, "has_sum": False,
+                    }, stats=values)
+
+                # Recorder enqueues imports asynchronously. Verify before releasing PSRAM.
+                if stats:
+                    starts = [v["start"] for _, values in stats.values() for v in values]
+                    for delay in (0.25, 1, 3):
+                        await asyncio.sleep(delay)
+                        actual = await request(
+                            "recorder/statistics_during_period", start_time=min(starts),
+                            statistic_ids=list(stats), period="hour", types=["mean", "min", "max"],
+                        )
+                        if verified(stats, actual):
+                            break
+                    else:
+                        raise RuntimeError("Recorder verification failed")
+                await request("call_service", domain="esphome", service=self._ack.split(".")[1],
+                              service_data={"batch_id": token})
+
+
+def verified(expected, actual):
+    for statistic_id, (_, values) in expected.items():
+        by_time = {row["start"]: row for row in actual.get(statistic_id, [])}
+        for value in values:
+            milliseconds = int(datetime.fromisoformat(value["start"]).timestamp()) * 1000
+            row = by_time.get(milliseconds)
+            if not row or any(row.get(k) is None or not math.isclose(row[k], value[k], abs_tol=1e-6)
+                              for k in ("mean", "min", "max")):
+                return False
+    return True

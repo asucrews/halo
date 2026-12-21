@@ -45,10 +45,8 @@ in firmware on branch `feat/community-adoption`.
 
 ## Offline history
 
-When the `airq_history` package is enabled (default), HALO buffers readings
-in PSRAM while Home Assistant is unreachable and flushes
-`esphome.aqi_history_batch` events on reconnect. Optional AppDaemon ingest
-lives under [`HomeAssistant/AppDaemon/apps/`](../../../../HomeAssistant/AppDaemon/apps/).
+HALO samples while Home Assistant is disconnected. See the
+[offline history setup](PACKAGES.md#aqi-history) before updating AppDaemon or firmware.
 
 ## MiCS-4514 gases
 

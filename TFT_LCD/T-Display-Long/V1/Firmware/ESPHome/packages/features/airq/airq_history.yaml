@@ -1,7 +1,4 @@
-# Offline AQI history buffer (PSRAM ring). Flush on HA reconnect via
-# script flush_aqi_history (wired from Halo-v1-Core api.on_client_connected).
-# Adapted from community modular work; HALO uses ha_time (not SNTP).
-
+# Offline PSRAM ring. Only a matching importer acknowledgment advances the tail.
 globals:
   - id: aqi_history_values
     type: float*
@@ -31,14 +28,19 @@ globals:
     type: uint32_t
     restore_value: no
     initial_value: "0"
-  # Flush progress, reported to HA in each batch event.
-  - id: aqi_history_flush_total
+  - id: history_ha_clients
     type: uint16_t
-    restore_value: no
     initial_value: "0"
-  - id: aqi_history_flush_batch
+  - id: history_pending
     type: uint16_t
-    restore_value: no
+    initial_value: "0"
+  - id: history_token
+    type: std::string
+  - id: history_retry_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: history_sent_ms
+    type: uint32_t
     initial_value: "0"
 
 switch:
@@ -99,109 +101,94 @@ sensor:
     update_interval: never
     lambda: "return (float)id(aqi_history_count);"
 
-script:
-  # Sends the buffer oldest-first in batches, pausing between batches so the
-  # display, LEDs and API connection stay responsive after a long outage
-  # (up to 20160 entries). Entries are removed as each batch is sent, so a
-  # disconnect mid-flush keeps whatever has not been sent yet.
-  - id: flush_aqi_history
-    mode: single
-    then:
-      - lambda: |-
-          id(aqi_history_flush_batch) = 0;
-          id(aqi_history_flush_total) = id(aqi_history_count);
-          if (id(aqi_history_count) == 0 || !id(aqi_history_enabled).state) {
-            ESP_LOGI("aqi_history", "Nothing to flush (count=%u enabled=%d)",
-                     id(aqi_history_count), id(aqi_history_enabled).state);
-          } else if (id(aqi_history_buf_size) == 0 || id(aqi_history_values) == nullptr ||
-                     id(aqi_history_timestamps) == nullptr) {
-            ESP_LOGE("aqi_history", "PSRAM buffer not allocated – cannot flush.");
-          } else {
-            ESP_LOGI("aqi_history", "Flushing %u buffered entries…", id(aqi_history_count));
-          }
-      - while:
-          condition:
-            lambda: |-
-              if (id(aqi_history_count) == 0 || !id(aqi_history_enabled).state) return false;
-              if (id(aqi_history_buf_size) == 0 || id(aqi_history_values) == nullptr ||
-                  id(aqi_history_timestamps) == nullptr) return false;
-              auto *api_server = esphome::api::global_api_server;
-              if (!api_server || !api_server->is_connected()) {
-                ESP_LOGW("aqi_history", "API not connected – keeping %u entries.", id(aqi_history_count));
-                return false;
-              }
-              return true;
-          then:
-            - lambda: |-
-                const uint16_t BATCH_SIZE = 100;
-                const uint8_t NS = 16;
-                const uint16_t BUF_SIZE = id(aqi_history_buf_size);
-                const uint16_t count = id(aqi_history_count);
-                const uint16_t batch_count = count < BATCH_SIZE ? count : BATCH_SIZE;
-                // Oldest entry in the ring.
-                const uint16_t start = (uint16_t)((id(aqi_history_head) + BUF_SIZE - count) % BUF_SIZE);
-                auto vf = [](float v) -> float { return std::isnan(v) ? 0.0f : v; };
-
-                std::string json;
-                json.reserve((size_t)batch_count * 165 + 4);
-                json += '[';
-                for (uint16_t i = 0; i < batch_count; i++) {
-                  uint16_t idx = (start + i) % BUF_SIZE;
-                  uint32_t ts = id(aqi_history_timestamps)[idx];
-                  const float *vs = id(aqi_history_values) + (size_t)idx * NS;
-                  char entry[240];
-                  snprintf(entry, sizeof(entry),
-                    "{\"ts\":%lu,\"q\":%.0f,\"c2\":%.0f,\"n2\":%.2f,\"co\":%.2f,\"h2\":%.2f,"
-                    "\"c4\":%.2f,\"et\":%.2f,\"n3\":%.2f,\"p1\":%.1f,\"p25\":%.1f,\"p4\":%.1f,\"p10\":%.1f,"
-                    "\"tm\":%.1f,\"vc\":%.0f,\"rh\":%.0f,\"nx\":%.0f}",
-                    (unsigned long)ts,
-                    vf(vs[0]), vf(vs[1]), vf(vs[2]), vf(vs[3]), vf(vs[4]),
-                    vf(vs[5]), vf(vs[6]), vf(vs[7]), vf(vs[8]), vf(vs[9]), vf(vs[10]), vf(vs[11]),
-                    vf(vs[12]), vf(vs[13]), vf(vs[14]), vf(vs[15]));
-                  json += entry;
-                  if (i < batch_count - 1) json += ',';
-                }
-                json += ']';
-
-                std::map<std::string, std::string> data;
-                data["device"] = "${name}";
-                data["count"] = std::to_string(batch_count);
-                data["total"] = std::to_string(id(aqi_history_flush_total));
-                data["batch"] = std::to_string(id(aqi_history_flush_batch));
-                data["readings"] = json;
-                // Requires api.homeassistant_services: true (USE_API_HOMEASSISTANT_SERVICES).
-                {
-                  esphome::api::HomeassistantActionRequest req;
-                  // ESPHome 2026.11 uses ProgmemStringRef; older versions use StringRef.
-                  // Construct the field's actual type to support both APIs.
-                  req.service = decltype(req.service)(esphome::StringRef("esphome.aqi_history_batch"));
-                  req.is_event = true;
-                  req.data.init(data.size());
-                  for (auto &it : data) {
-                    auto &kv = req.data.emplace_back();
-                    // The data map owns these strings until send_homeassistant_action returns.
-                    kv.key = decltype(kv.key)(esphome::StringRef(it.first));
-                    kv.value = decltype(kv.value)(esphome::StringRef(it.second));
-                  }
-                  esphome::api::global_api_server->send_homeassistant_action(req);
-                }
-
-                id(aqi_history_count) = count - batch_count;
-                id(aqi_history_flush_batch) += 1;
-                if (id(aqi_history_count) == 0) {
-                  id(aqi_history_head) = 0;
-                  ESP_LOGI("aqi_history", "Flush complete; ring buffer cleared.");
-                }
-            - component.update: aqi_history_fill_pct
-            - component.update: aqi_history_buffered_count
-            - delay: 250ms
+  - platform: template
+    name: "AQI History: Last Import"
+    id: history_last_sync
+    device_class: timestamp
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "AQI History: Unacknowledged Retries"
+    id: history_retries
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    name: "AQI History: Dropped Samples"
+    id: history_dropped
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: never
 
 interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (!id(aqi_history_enabled).state || !id(history_ha_clients) ||
+              !esphome::api::global_api_server->is_connected_with_state_subscription()) return;
+          const uint16_t count = id(aqi_history_count);
+          if (!count) return;
+          const uint32_t now = millis();
+          if (now - id(history_sent_ms) < id(history_retry_ms)) return;
+          const uint16_t size = id(aqi_history_buf_size);
+          const uint16_t start = (id(aqi_history_head) + size - count) % size;
+          if (!id(history_pending)) {
+            id(history_pending) = std::min<uint16_t>(count, 24);
+            id(history_token) = std::to_string(id(aqi_history_timestamps)[start]) + "-" +
+                                std::to_string(random_uint32());
+          } else {
+            auto &counter = id(history_retries);
+            counter->publish_state(counter->has_state() ? counter->state + 1 : 1);
+          }
+          id(history_sent_ms) = now;
+          id(history_retry_ms) = std::min<uint32_t>(300000, id(history_retry_ms) ? 2 * id(history_retry_ms) : 30000);
+          static constexpr const char *keys[] = {
+            "q","c2","n2","co","h2","c4","et","n3","p1","p25","p4","p10","tm","vc","rh","nx"
+          };
+          std::string json = "[";
+          for (uint16_t i = 0; i < id(history_pending); i++) {
+            const uint16_t idx = (start + i) % size;
+            if (i) json += ',';
+            json += "{\"ts\":" + std::to_string(id(aqi_history_timestamps)[idx]);
+            for (size_t k = 0; k < 16; k++) {
+              const float value = id(aqi_history_values)[idx * 16 + k];
+              char number[24];
+              snprintf(number, sizeof(number), "%.7g", value);
+              json += ",\"";
+              json += keys[k];
+              json += "\":";
+              json += std::isfinite(value) ? number : "null";
+            }
+            json += '}';
+          }
+          json += ']';
+          std::map<std::string, std::string> data;
+          data["device"] = App.get_name().c_str();
+          data["batch_id"] = id(history_token);
+          data["readings"] = json;
+          // Requires api.homeassistant_services: true (USE_API_HOMEASSISTANT_SERVICES).
+          {
+            esphome::api::HomeassistantActionRequest req;
+            // ESPHome 2026.11 uses ProgmemStringRef; older versions use StringRef.
+            // Construct the field's actual type to support both APIs.
+            req.service = decltype(req.service)(esphome::StringRef("esphome.halo_history_v2"));
+            req.is_event = true;
+            req.data.init(data.size());
+            for (auto &it : data) {
+              auto &kv = req.data.emplace_back();
+              // The data map owns these strings until send_homeassistant_action returns.
+              kv.key = decltype(kv.key)(esphome::StringRef(it.first));
+              kv.value = decltype(kv.value)(esphome::StringRef(it.second));
+            }
+            esphome::api::global_api_server->send_homeassistant_action(req);
+          }
+
+
   - interval: 10s
     then:
       - lambda: |-
           if (!id(aqi_history_enabled).state) return;
-          if (id(ink_ha_connected).state) return;
+          if (id(history_ha_clients) && esphome::api::global_api_server->is_connected_with_state_subscription()) return;
 
           static uint32_t last_sample_ms = 0;
           uint32_t now_ms = millis();
@@ -209,7 +196,7 @@ interval:
           if ((now_ms - last_sample_ms) < interval_ms) return;
 
           float aqi = id(computed_halo_aqi).state;
-          if (std::isnan(aqi)) return;
+          if (!std::isfinite(aqi)) return;
 
           uint32_t sample_ts = 0;
           {
@@ -231,56 +218,55 @@ interval:
           if (needed_size < 60) needed_size = 60;
           if (needed_size > 20160) needed_size = 20160;
 
-          if (id(aqi_history_buf_size) != needed_size) {
-            if (id(aqi_history_values) != nullptr) {
+          // Defer shrinking below the outstanding backlog. Allocate before freeing.
+          const uint16_t count = id(aqi_history_count);
+          const uint16_t old_size = id(aqi_history_buf_size);
+          constexpr size_t NS = 16;
+          if (old_size != needed_size && count <= needed_size) {
+            auto *values = (float*)heap_caps_malloc(needed_size * NS * sizeof(float), MALLOC_CAP_SPIRAM);
+            auto *times = (uint32_t*)heap_caps_malloc(needed_size * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
+            if (values && times) {
+              for (uint16_t i = 0; i < count; ++i) {
+                uint16_t idx = (id(aqi_history_head) + old_size - count + i) % old_size;
+                times[i] = id(aqi_history_timestamps)[idx];
+                memcpy(values + i * NS, id(aqi_history_values) + idx * NS, NS * sizeof(float));
+              }
               heap_caps_free(id(aqi_history_values));
-              id(aqi_history_values) = nullptr;
-            }
-            if (id(aqi_history_timestamps) != nullptr) {
               heap_caps_free(id(aqi_history_timestamps));
-              id(aqi_history_timestamps) = nullptr;
+              id(aqi_history_values) = values;
+              id(aqi_history_timestamps) = times;
+              id(aqi_history_buf_size) = needed_size;
+              id(aqi_history_head) = count % needed_size;
+            } else {
+              heap_caps_free(values);
+              heap_caps_free(times);
             }
-            id(aqi_history_head) = 0;
-            id(aqi_history_count) = 0;
-            id(aqi_history_buf_size) = 0;
           }
-
-          const uint16_t BUF_SIZE = needed_size;
-          const uint8_t NS = 16;
-
-          if (id(aqi_history_values) == nullptr) {
-            id(aqi_history_values) = (float*)heap_caps_malloc((size_t)BUF_SIZE * NS * sizeof(float), MALLOC_CAP_SPIRAM);
-            if (id(aqi_history_values) == nullptr) return;
+          const uint16_t BUF_SIZE = id(aqi_history_buf_size);
+          if (count == BUF_SIZE) {
+            auto &counter = id(history_dropped);
+            counter->publish_state(counter->has_state() ? counter->state + 1 : 1);
+            last_sample_ms = now_ms;
+            if (!BUF_SIZE || id(history_pending)) return;
           }
-          if (id(aqi_history_timestamps) == nullptr) {
-            id(aqi_history_timestamps) = (uint32_t*)heap_caps_malloc(BUF_SIZE * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
-            if (id(aqi_history_timestamps) == nullptr) {
-              heap_caps_free(id(aqi_history_values));
-              id(aqi_history_values) = nullptr;
-              return;
-            }
-            id(aqi_history_buf_size) = BUF_SIZE;
-          }
-
           uint16_t head = id(aqi_history_head);
           float *vs = id(aqi_history_values) + (size_t)head * NS;
-          auto safe = [](float v) -> float { return std::isnan(v) ? 0.0f : v; };
           vs[0] = aqi;
-          vs[1] = safe(id(co2).state);
-          vs[2] = safe(id(no2).state);
-          vs[3] = safe(id(co).state);
-          vs[4] = safe(id(h2).state);
-          vs[5] = safe(id(ch4).state);
-          vs[6] = safe(id(ethanol).state);
-          vs[7] = safe(id(nh3).state);
-          vs[8] = safe(id(pm_1_0).state);
-          vs[9] = safe(id(pm_2_5).state);
-          vs[10] = safe(id(pm_4_0).state);
-          vs[11] = safe(id(pm_10_0).state);
-          vs[12] = safe(id(room_temperature).state);
-          vs[13] = safe(id(sen55_voc).state);
-          vs[14] = safe(id(room_humidity).state);
-          vs[15] = safe(id(sen55_nox).state);
+          vs[1] = id(co2).state;
+          vs[2] = id(no2).state;
+          vs[3] = id(co).state;
+          vs[4] = id(h2).state;
+          vs[5] = id(ch4).state;
+          vs[6] = id(ethanol).state;
+          vs[7] = id(nh3).state;
+          vs[8] = id(pm_1_0).state;
+          vs[9] = id(pm_2_5).state;
+          vs[10] = id(pm_4_0).state;
+          vs[11] = id(pm_10_0).state;
+          vs[12] = id(room_temperature).state;
+          vs[13] = id(sen55_voc).state;
+          vs[14] = id(room_humidity).state;
+          vs[15] = id(sen55_nox).state;
           id(aqi_history_timestamps)[head] = sample_ts;
           id(aqi_history_head) = (head + 1) % BUF_SIZE;
           if (id(aqi_history_count) < BUF_SIZE) id(aqi_history_count)++;

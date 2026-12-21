@@ -1,16 +1,14 @@
-# AppDaemon app entry — copy into your AppDaemon apps.yaml / apps folder.
-# Replace ha_url / ha_token / statistic_id_* with your HALO entities.
-
+# One entry per node. Use the runtime hostname and matching HA action.
 halo_sensor_history:
   module: halo_sensor_history
   class: HaloSensorHistory
-  ha_url: "http://homeassistant.local:8123"
+  ha_url: !secret ha_url
   ha_token: !secret ha_token
-  event_type: esphome.aqi_history_batch
-  # Optional: only accept events from this ESPHome name substitution.
-  # device_filter: halo
-  statistic_id: sensor.halo_computed_aqi
-  # Optionally map the rest of the batch keys:
-  # statistic_id_co2: sensor.halo_co2
-  # statistic_id_pm25: sensor.halo_pm_2_5_m_weight_concentration
-  # statistic_id_nox: sensor.halo_sen55_nox
+  device_filter: halo-v1-example
+  ack_service: esphome.halo_v1_example_acknowledge_history
+  history_db: /config/halo_example_history.sqlite3
+  statistic_id: halo:example_aqi
+  # Use unique IDs per node. Only configured channels are imported.
+  # statistic_id_co2: halo:example_co2
+  # statistic_id_pm25: halo:example_pm25
+  # statistic_id_nox: halo:example_nox
