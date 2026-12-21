@@ -1,7 +1,7 @@
 #Define Project
 substitutions:
   name: halo
-  version: "26.12.20.4"
+  version: "26.12.20.5"
   device_description: ${name} - v${version}.
   # Display status colours (0xRRGGBB) shared by the sensor label lambdas.
   c_good: "0x00FF00"
@@ -46,6 +46,7 @@ captive_portal:
 # Disable modem sleep — QSPI/AMOLED panels can blank after long uptime with default power save.
 # use_psram: move Wi-Fi buffers out of internal SRAM.
 wifi:
+  reboot_timeout: 0s
   power_save_mode: none
   use_psram: true
 
@@ -200,9 +201,12 @@ interval:
             - lambda: 'id(cycleCounter) += 1;'
 
 api:
+  reboot_timeout: 0s
   # Required for airq_history flush (HomeassistantActionRequest / send_homeassistant_action).
   homeassistant_services: true
   on_client_connected:
+      - lambda: |-
+          if (client_info.find("Home Assistant ") == 0) id(history_ha_clients)++;
       - delay: 1s
       - light.turn_off: rgb_light
       # Seed a known RGB (white) while off so HA doesn't default the next turn_on to blue.
@@ -215,10 +219,25 @@ api:
           effect: "None"
       - light.turn_off: rgb_light
       - lambda: 'id(cycleCounter) = 31;'  # startup rainbow finished
-      # Flush offline AQI history buffer when HA reconnects (airq_history package).
-      - delay: 4s
-      - script.execute: flush_aqi_history
+  on_client_disconnected:
+    - lambda: |-
+        if (client_info.find("Home Assistant ") == 0 && id(history_ha_clients))
+          id(history_ha_clients)--;
   services:
+    - service: acknowledge_history
+      variables:
+        batch_id: string
+      then:
+        - lambda: |-
+            if (!id(history_pending) || batch_id != id(history_token)) return;
+            id(aqi_history_count) -= id(history_pending);
+            id(history_pending) = 0;
+            id(history_token).clear();
+            id(history_retry_ms) = 0;
+            auto now = id(ha_time).now();
+            if (now.is_valid()) id(history_last_sync).publish_state(now.timestamp);
+        - component.update: aqi_history_buffered_count
+        - component.update: aqi_history_fill_pct
     #Co2 Calibration Service
     - service: calibrate_co2_value
       variables:

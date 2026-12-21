@@ -200,8 +200,47 @@ switch off to choose the ring colour yourself.
 
 ## AQI history
 
-The offline buffer now also stores the SEN55 NOx index as `nx`. The AppDaemon
-importer maps it with `statistic_id_nox`.
+Version 26.12.20.5 uses a new event and acknowledgment protocol. Upgrade
+[the AppDaemon app and its config](../../../../../HomeAssistant/AppDaemon/apps/)
+together. Drain old buffers first. Flashing or losing power clears PSRAM.
+
+1. Copy the example once per node. Set device_filter to the hostname on DEVICE
+   (without .local), and ack_service to the matching acknowledge_history action
+   listed in Home Assistant. Allow Home Assistant actions for the ESPHome device.
+2. Supply the Home Assistant base URL and an admin token through AppDaemon
+   secrets. Use a persistent, writable SQLite path outside the apps directory.
+3. Choose unique halo: statistic IDs for each node and channel, including
+   statistic_id_nox for the SEN55 NOx index if desired. Old sensor.* targets
+   are rejected to protect live Recorder data. Only mapped channels are saved.
+   Offline hourly aggregates are separate statistics, not entity state history.
+4. After a controlled disconnect, check Buffered Entries, Last Import, retries,
+   dropped samples and the offline statistics. A missing importer or rejected
+   batch leaves data queued. Check AppDaemon logs before resetting the node.
+
+The halo_history_v2 event carries up to 24 timestamped samples. AppDaemon
+journals samples by device, statistic and timestamp, recomputes UTC hours,
+and checks Recorder readback before acknowledging. Missing values are skipped.
+A batch with no mapped measurements has nothing to import. The journal keeps
+at least 14 days relative to the incoming batch. Treat it as private data.
+
+Use a native Statistics Graph card to compare live and offline hourly values.
+Replace both example IDs with your own.
+
+```yaml
+type: statistics-graph
+period: hour
+stat_types: [mean, min, max]
+entities:
+  - sensor.example_aqi
+  - halo:example_aqi
+```
+
+Wi-Fi and API loss no longer trigger automatic restarts. A stuck connection
+may require manual recovery. Sampling needs a valid clock. Without an importer,
+disable buffering if you do not want retries (30 seconds to five minutes).
+A full ring replaces its oldest sample unless awaiting acknowledgment, when it
+drops new samples instead. Shrinking below the backlog is deferred until a
+later offline sample after draining. Diagnostic counters reset on reboot.
 
 ## OTA update channel
 
