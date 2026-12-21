@@ -178,10 +178,10 @@ esphome:
                   float rh = parse_attr("humidity", state);
                   id(wx_humidity) = rh;
                   if (std::isnan(rh)) {
-                    lv_label_set_text(id(weather_humidity_value), "Humidity --");
+                    lv_label_set_text(id(weather_humidity_value), "--");
                   } else {
                     char buffer[24];
-                    snprintf(buffer, sizeof(buffer), "Humidity %d%%", (int) rh);
+                    snprintf(buffer, sizeof(buffer), "%d%%", (int) rh);
                     lv_label_set_text(id(weather_humidity_value), buffer);
                   }
                   id(weather_update_temperature)->execute();
@@ -405,9 +405,9 @@ script:
           id: weather_wind_value
           text: !lambda |-
             float w = id(wx_wind_speed);
-            if (std::isnan(w)) return "Wind --";
+            if (std::isnan(w)) return "--";
             static char buffer[28];
-            snprintf(buffer, sizeof(buffer), "Wind %.0f %s", w, id(wx_wind_speed_unit).c_str());
+            snprintf(buffer, sizeof(buffer), "%.0f %s", w, id(wx_wind_speed_unit).c_str());
             return buffer;
       - script.execute: weather_update_temperature
 
@@ -763,118 +763,31 @@ lvgl:
             scrollable: false
             on_short_click:
               - script.execute: page_tap
-        - obj:
-            x: 0
-            y: 24
-            width: 180
-            height: 42
-            bg_color: my_blue
-            border_width: 0
-            radius: 0
-            clickable: false
-            scrollable: false
-        - label:
-            align: TOP_LEFT
-            x: 2
-            y: 29
-            text_font: montserrat_28
-            text_color: my_white
-            text: "WEATHER"
-        # Current conditions
-        - label:
-            id: weather_icon
-            align: TOP_MID
-            y: 72
-            text_font: wx_icons_64
-            text_color: my_white
-            text: "\U000F05D6"
-        - label:
-            id: weather_condition_value
-            align: TOP_MID
-            y: 140
-            width: 176
-            text_align: CENTER
-            long_mode: DOT
-            text_font: montserrat_18
-            text_color: my_white
-            text: "--"
-        - label:
-            id: weather_temperature_value
-            align: TOP_MID
-            y: 164
-            text_font: montserrat_48
-            text_color: my_white
-            text: "--"
-        - label:
-            id: weather_feels_value
-            align: TOP_MID
-            y: 220
-            text_font: montserrat_14
-            text_color: my_gray
-            text: ""
-        - label:
-            id: weather_humidity_value
-            align: TOP_LEFT
-            x: 4
-            y: 248
-            text_font: montserrat_18
-            text_color: my_white
-            text: "Humidity --"
-        - label:
-            id: weather_wind_value
-            align: TOP_LEFT
-            x: 4
-            y: 274
-            text_font: montserrat_18
-            text_color: my_white
-            text: "Wind --"
-        # Sunrise / sunset
-        - label:
-            align: TOP_LEFT
-            x: 2
-            y: 304
-            text_font: wx_icons_28
-            text_color: my_yellow
-            text: "\U000F059C"
-        - label:
-            id: weather_sunrise_value
-            align: TOP_LEFT
-            x: 36
-            y: 309
-            text_font: montserrat_18
-            text_color: my_white
-            text: "--"
-        - label:
-            align: TOP_LEFT
-            x: 2
-            y: 338
-            text_font: wx_icons_28
-            text_color: my_orange
-            text: "\U000F059B"
-        - label:
-            id: weather_sunset_value
-            align: TOP_LEFT
-            x: 36
-            y: 343
-            text_font: montserrat_18
-            text_color: my_white
-            text: "--"
-        # Forecast (4 rows, 56 px each from y=384)
-        - line:
-            points:
-              - 0, 378
-              - 180, 378
-            line_width: 1
-            line_color: 0x00DFFF
-        - label: {id: wx_fc0_day, align: TOP_LEFT, x: 4, y: 400, text_font: montserrat_18, text_color: my_white, text: "--"}
-        - label: {id: wx_fc0_icon, align: TOP_LEFT, x: 64, y: 394, text_font: wx_icons_28, text_color: my_white, text: ""}
-        - label: {id: wx_fc0_temp, align: TOP_RIGHT, x: -4, y: 400, text_font: montserrat_18, text_color: my_white, text: ""}
-        - label: {id: wx_fc1_day, align: TOP_LEFT, x: 4, y: 456, text_font: montserrat_18, text_color: my_white, text: ""}
-        - label: {id: wx_fc1_icon, align: TOP_LEFT, x: 64, y: 450, text_font: wx_icons_28, text_color: my_white, text: ""}
-        - label: {id: wx_fc1_temp, align: TOP_RIGHT, x: -4, y: 456, text_font: montserrat_18, text_color: my_white, text: ""}
-        - label: {id: wx_fc2_day, align: TOP_LEFT, x: 4, y: 512, text_font: montserrat_18, text_color: my_white, text: ""}
-        - label: {id: wx_fc2_icon, align: TOP_LEFT, x: 64, y: 506, text_font: wx_icons_28, text_color: my_white, text: ""}
-        - label: {id: wx_fc2_temp, align: TOP_RIGHT, x: -4, y: 512, text_font: montserrat_18, text_color: my_white, text: ""}
-        - label: {id: wx_fc3_day, align: TOP_LEFT, x: 4, y: 568, text_font: montserrat_18, text_color: my_white, text: ""}
-        - label: {id: wx_fc3_icon, align: TOP_LEFT, x: 64, y: 562, text_font: wx_icons_28, text_color: my_white, text: ""}
-        - label: {id: wx_fc3_temp, align: TOP_RIGHT, x: -4, y: 568, text_font: montserrat_18, text_color: my_white, text: ""}
+        - obj: {x: 0, y: 24, width: 180, height: 42, bg_color: my_gray, border_width: 0, radius: 0, clickable: false, scrollable: false}
+        - label: {align: TOP_LEFT, x: 0, y: 31, width: 180, text_align: CENTER, long_mode: DOT, text_font: montserrat_22, text_color: my_black, text: "WEATHER"}
+        - label: {id: weather_icon, align: TOP_LEFT, x: 0, y: 71, width: 180, text_align: CENTER, long_mode: DOT, text_font: wx_icons_64, text_color: my_white, text: "\U000F05D6"}
+        - label: {id: weather_temperature_value, align: TOP_LEFT, x: 0, y: 138, width: 180, text_align: CENTER, long_mode: DOT, text_font: montserrat_36, text_color: my_white, text: "--"}
+        - label: {id: weather_condition_value, align: TOP_LEFT, x: 2, y: 182, width: 176, text_align: CENTER, long_mode: DOT, text_font: montserrat_18, text_color: my_white, text: "--"}
+        - label: {id: weather_feels_value, align: TOP_LEFT, x: 0, y: 207, width: 180, text_align: CENTER, long_mode: DOT, text_font: montserrat_14, text_color: 0xB4BFCC, text: ""}
+        - label: {align: TOP_LEFT, x: 6, y: 236, width: 168, text_align: LEFT, long_mode: DOT, text_font: montserrat_18, text_color: 0x67D9EE, text: "CURRENT"}
+        - label: {align: TOP_LEFT, x: 6, y: 269, width: 70, text_align: LEFT, long_mode: DOT, text_font: montserrat_14, text_color: 0xB4BFCC, text: "Humidity"}
+        - label: {id: weather_humidity_value, align: TOP_LEFT, x: 77, y: 269, width: 97, text_align: RIGHT, long_mode: DOT, text_font: montserrat_14, text_color: my_white, text: "--"}
+        - label: {align: TOP_LEFT, x: 6, y: 296, width: 70, text_align: LEFT, long_mode: DOT, text_font: montserrat_14, text_color: 0xB4BFCC, text: "Wind"}
+        - label: {id: weather_wind_value, align: TOP_LEFT, x: 77, y: 296, width: 97, text_align: RIGHT, long_mode: DOT, text_font: montserrat_14, text_color: my_white, text: "--"}
+        - label: {align: TOP_LEFT, x: 6, y: 323, width: 70, text_align: LEFT, long_mode: DOT, text_font: montserrat_14, text_color: 0xB4BFCC, text: "Sunrise"}
+        - label: {id: weather_sunrise_value, align: TOP_LEFT, x: 77, y: 323, width: 97, text_align: RIGHT, long_mode: DOT, text_font: montserrat_14, text_color: my_white, text: "--"}
+        - label: {align: TOP_LEFT, x: 6, y: 350, width: 70, text_align: LEFT, long_mode: DOT, text_font: montserrat_14, text_color: 0xB4BFCC, text: "Sunset"}
+        - label: {id: weather_sunset_value, align: TOP_LEFT, x: 77, y: 350, width: 97, text_align: RIGHT, long_mode: DOT, text_font: montserrat_14, text_color: my_white, text: "--"}
+        - label: {align: TOP_LEFT, x: 6, y: 386, width: 168, text_align: LEFT, long_mode: DOT, text_font: montserrat_18, text_color: 0x67D9EE, text: "FORECAST"}
+        - label: {id: wx_fc0_day, align: TOP_LEFT, x: 6, y: 430, width: 50, text_align: LEFT, long_mode: DOT, text_font: montserrat_16, text_color: 0xB4BFCC, text: "--"}
+        - label: {id: wx_fc0_icon, align: TOP_LEFT, x: 56, y: 424, width: 34, text_align: CENTER, long_mode: DOT, text_font: wx_icons_28, text_color: my_white, text: ""}
+        - label: {id: wx_fc0_temp, align: TOP_LEFT, x: 91, y: 430, width: 83, text_align: RIGHT, long_mode: DOT, text_font: montserrat_16, text_color: my_white, text: ""}
+        - label: {id: wx_fc1_day, align: TOP_LEFT, x: 6, y: 479, width: 50, text_align: LEFT, long_mode: DOT, text_font: montserrat_16, text_color: 0xB4BFCC, text: ""}
+        - label: {id: wx_fc1_icon, align: TOP_LEFT, x: 56, y: 473, width: 34, text_align: CENTER, long_mode: DOT, text_font: wx_icons_28, text_color: my_white, text: ""}
+        - label: {id: wx_fc1_temp, align: TOP_LEFT, x: 91, y: 479, width: 83, text_align: RIGHT, long_mode: DOT, text_font: montserrat_16, text_color: my_white, text: ""}
+        - label: {id: wx_fc2_day, align: TOP_LEFT, x: 6, y: 528, width: 50, text_align: LEFT, long_mode: DOT, text_font: montserrat_16, text_color: 0xB4BFCC, text: ""}
+        - label: {id: wx_fc2_icon, align: TOP_LEFT, x: 56, y: 522, width: 34, text_align: CENTER, long_mode: DOT, text_font: wx_icons_28, text_color: my_white, text: ""}
+        - label: {id: wx_fc2_temp, align: TOP_LEFT, x: 91, y: 528, width: 83, text_align: RIGHT, long_mode: DOT, text_font: montserrat_16, text_color: my_white, text: ""}
+        - label: {id: wx_fc3_day, align: TOP_LEFT, x: 6, y: 577, width: 50, text_align: LEFT, long_mode: DOT, text_font: montserrat_16, text_color: 0xB4BFCC, text: ""}
+        - label: {id: wx_fc3_icon, align: TOP_LEFT, x: 56, y: 571, width: 34, text_align: CENTER, long_mode: DOT, text_font: wx_icons_28, text_color: my_white, text: ""}
+        - label: {id: wx_fc3_temp, align: TOP_LEFT, x: 91, y: 577, width: 83, text_align: RIGHT, long_mode: DOT, text_font: montserrat_16, text_color: my_white, text: ""}
