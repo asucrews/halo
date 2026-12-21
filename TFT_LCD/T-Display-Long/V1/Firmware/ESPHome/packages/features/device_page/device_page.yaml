@@ -50,61 +50,257 @@ lvgl:
             text_font: montserrat_28
             text_color: my_black
             text: "DEVICE"
-        # Two-column list: caption (left, small) over value (larger).
         - label:
-            align: TOP_LEFT
-            x: 4
+            x: 6
             y: 76
-            width: 172
-            long_mode: WRAP
+            width: 168
             text_font: montserrat_18
             text_color: my_white
-            text_line_space: 4
-            id: device_info
-            text: "..."
+            text: "--"
+            id: dev_host
+            long_mode: SCROLL_CIRCULAR
+            text_align: CENTER
+        - label:
+            x: 6
+            y: 114
+            width: 168
+            text_font: montserrat_18
+            text_color: 0x67D9EE
+            text: "SYSTEM"
+        - label:
+            x: 6
+            y: 253
+            width: 168
+            text_font: montserrat_18
+            text_color: 0x67D9EE
+            text: "NETWORK"
+        - label:
+            x: 6
+            y: 447
+            width: 168
+            text_font: montserrat_18
+            text_color: 0x67D9EE
+            text: "SENSORS"
+        - label:
+            x: 6
+            y: 148
+            width: 74
+            text_font: montserrat_14
+            text_color: 0xB4BFCC
+            text: "Firmware"
+        - label:
+            x: 81
+            y: 148
+            width: 93
+            text_font: montserrat_14
+            text_color: my_white
+            text: "--"
+            id: dev_fw
+            long_mode: DOT
+            text_align: RIGHT
+        - label:
+            x: 6
+            y: 178
+            width: 74
+            text_font: montserrat_14
+            text_color: 0xB4BFCC
+            text: "ESPHome"
+        - label:
+            x: 81
+            y: 178
+            width: 93
+            text_font: montserrat_14
+            text_color: my_white
+            text: "--"
+            id: dev_esp
+            long_mode: DOT
+            text_align: RIGHT
+        - label:
+            x: 6
+            y: 208
+            width: 74
+            text_font: montserrat_14
+            text_color: 0xB4BFCC
+            text: "Uptime"
+        - label:
+            x: 81
+            y: 208
+            width: 93
+            text_font: montserrat_14
+            text_color: my_white
+            text: "--"
+            id: dev_up
+            long_mode: DOT
+            text_align: RIGHT
+        - label:
+            x: 6
+            y: 401
+            width: 74
+            text_font: montserrat_14
+            text_color: 0xB4BFCC
+            text: "Signal"
+        - label:
+            x: 81
+            y: 401
+            width: 93
+            text_font: montserrat_14
+            text_color: my_white
+            text: "--"
+            id: dev_signal
+            long_mode: DOT
+            text_align: RIGHT
+        - label:
+            x: 6
+            y: 481
+            width: 74
+            text_font: montserrat_14
+            text_color: 0xB4BFCC
+            text: "SCD40"
+        - label:
+            x: 81
+            y: 481
+            width: 93
+            text_font: montserrat_14
+            text_color: my_white
+            text: "--"
+            id: dev_scd
+            long_mode: DOT
+            text_align: RIGHT
+        - label:
+            x: 6
+            y: 514
+            width: 74
+            text_font: montserrat_14
+            text_color: 0xB4BFCC
+            text: "SEN55"
+        - label:
+            x: 81
+            y: 514
+            width: 93
+            text_font: montserrat_14
+            text_color: my_white
+            text: "--"
+            id: dev_sen
+            long_mode: DOT
+            text_align: RIGHT
+        - label:
+            x: 6
+            y: 547
+            width: 74
+            text_font: montserrat_14
+            text_color: 0xB4BFCC
+            text: "BME280"
+        - label:
+            x: 81
+            y: 547
+            width: 93
+            text_font: montserrat_14
+            text_color: my_white
+            text: "--"
+            id: dev_bme
+            long_mode: DOT
+            text_align: RIGHT
+        - label:
+            x: 6
+            y: 580
+            width: 74
+            text_font: montserrat_14
+            text_color: 0xB4BFCC
+            text: "MiCS"
+        - label:
+            x: 81
+            y: 580
+            width: 93
+            text_font: montserrat_14
+            text_color: my_white
+            text: "--"
+            id: dev_mics
+            long_mode: DOT
+            text_align: RIGHT
+        - label:
+            x: 6
+            y: 285
+            width: 168
+            text_font: montserrat_14
+            text_color: 0xB4BFCC
+            text: "Wi-Fi"
+        - label:
+            x: 6
+            y: 306
+            width: 168
+            text_font: montserrat_16
+            text_color: my_white
+            text: "--"
+            id: dev_ssid
+            long_mode: SCROLL_CIRCULAR
+        - label:
+            x: 6
+            y: 342
+            width: 168
+            text_font: montserrat_14
+            text_color: 0xB4BFCC
+            text: "IP address"
+        - label:
+            x: 6
+            y: 363
+            width: 168
+            text_font: montserrat_16
+            text_color: my_white
+            text: "--"
+            id: dev_ip
+            long_mode: DOT
 
 script:
   - id: device_page_refresh
     then:
-      - lvgl.label.update:
-          id: device_info
-          text: !lambda |-
-            auto status = [](esphome::Component *c) -> const char * {
-              if (c == nullptr) return "-";
-              if (c->is_failed()) return "FAILED";
-              if (c->status_has_warning()) return "warning";
-              return "OK";
-            };
-            char up[24];
-            float s = id(sys_uptime).state;
-            if (std::isnan(s)) {
-              snprintf(up, sizeof(up), "--");
-            } else {
-              uint32_t t = (uint32_t) s;
-              snprintf(up, sizeof(up), "%ud %02u:%02u", (unsigned) (t / 86400), (unsigned) (t / 3600 % 24),
-                       (unsigned) (t / 60 % 60));
-            }
-            float rssi = id(wifi_signal_db).state;
-            char rssi_s[16];
-            if (std::isnan(rssi)) snprintf(rssi_s, sizeof(rssi_s), "--");
-            else snprintf(rssi_s, sizeof(rssi_s), "%.0f dBm", rssi);
+      - lambda: |-
+          // Avoid restarting scrolling labels on each refresh.
+          auto set = [](lv_obj_t *label, const char *value) {
+            if (!value || !*value) value = "--";
+            if (strcmp(lv_label_get_text(label), value) != 0)
+              lv_label_set_text(label, value);
+          };
+          set(id(dev_host), App.get_name().c_str());
+          set(id(dev_fw), "${version}");
+          set(id(dev_esp), ESPHOME_VERSION);
+          set(id(dev_ssid), id(device_ssid).state.c_str());
+          set(id(dev_ip), id(device_ip).state.c_str());
 
-            static std::string text;
-            text.clear();
-            text += "FIRMWARE\n  ${version}\n";
-            text += "ESPHOME\n  " ESPHOME_VERSION "\n";
-            text += "HOSTNAME\n  ";
-            text += App.get_name().c_str();
-            text += "\nIP\n  " + id(device_ip).state + "\n";
-            text += "WI-FI\n  " + id(device_ssid).state + "\n";
-            text += std::string("SIGNAL\n  ") + rssi_s + "\n";
-            text += std::string("UPTIME\n  ") + up + "\n";
-            text += "\nSENSORS\n";
-            text += std::string("  SCD40   ") + status(id(scd40)) + "\n";
-            text += std::string("  SEN55   ") + status(id(sen55)) + "\n";
-            text += std::string("  BME280  ") + status(id(bme280)) + "\n";
-            text += std::string("  MiCS    ") + status(id(mics4514));
-            return text;
+          char buf[32];
+          float seconds = id(sys_uptime).state;
+          if (std::isfinite(seconds) && seconds >= 0) {
+            unsigned t = static_cast<unsigned>(seconds);
+            snprintf(buf, sizeof(buf), "%ud %02u:%02u", t / 86400, t / 3600 % 24, t / 60 % 60);
+            set(id(dev_up), buf);
+          } else {
+            set(id(dev_up), "--");
+          }
+
+          const auto good = lv_color_hex(0x62DB99);
+          const auto warn = lv_color_hex(0xFFBE55);
+          const auto bad = lv_color_hex(0xFF7676);
+          const auto muted = lv_color_hex(0xB4BFCC);
+          float rssi = id(wifi_signal_db).state;
+          if (std::isfinite(rssi)) {
+            int db = lroundf(rssi);
+            snprintf(buf, sizeof(buf), "%d dBm", db);
+            set(id(dev_signal), buf);
+            lv_obj_set_style_text_color(id(dev_signal), db >= -60 ? good : db >= -70 ? warn : bad, 0);
+          } else {
+            set(id(dev_signal), "--");
+            lv_obj_set_style_text_color(id(dev_signal), muted, 0);
+          }
+
+          auto status = [&](lv_obj_t *label, esphome::Component *sensor) {
+            bool failed = sensor && sensor->is_failed();
+            bool warning = sensor && sensor->status_has_warning();
+            set(label, !sensor ? "--" : failed ? "FAILED" : warning ? "WARNING" : "OK");
+            lv_obj_set_style_text_color(label, !sensor ? muted : failed ? bad : warning ? warn : good, 0);
+          };
+          status(id(dev_scd), id(scd40));
+          status(id(dev_sen), id(sen55));
+          status(id(dev_bme), id(bme280));
+          status(id(dev_mics), id(mics4514));
 
 interval:
   - interval: 5s
