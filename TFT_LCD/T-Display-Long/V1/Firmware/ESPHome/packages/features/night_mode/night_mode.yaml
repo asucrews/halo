@@ -13,16 +13,16 @@
 globals:
   - id: night_active
     type: bool
-    restore_value: no
+    restore_value: yes
     initial_value: "false"
   # Levels to restore in the morning (-1 = nothing saved).
   - id: night_saved_backlight
     type: float
-    restore_value: no
+    restore_value: yes
     initial_value: "-1"
   - id: night_saved_ring
     type: float
-    restore_value: no
+    restore_value: yes
     initial_value: "-1"
 
 text_sensor:
