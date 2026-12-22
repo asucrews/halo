@@ -57,7 +57,7 @@ See the wiki guide [Connect HALO to Home Assistant](https://github.com/yashmulga
 
 ### Calibration and offsets
 
-- CO₂ automatic self-calibration, plus a one-tap calibrate-to-420-ppm button
+- CO₂ automatic self-calibration, plus forced calibration: set **CO2 Calibration Target** to your local outdoor level (typically about 420–450 ppm) and press **Calibrate SCD40 To Target** outdoors after 3+ minutes of stable readings
 - SEN55 temperature and humidity offsets, and a fan-clean button
 - Per-gas bias and a display temperature unit (°F, °C or K)
 
