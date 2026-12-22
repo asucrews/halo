@@ -242,6 +242,20 @@ number:
     update_interval: never
     step: 0.1
     mode: box
+  - platform: template
+    name: "CO2 Calibration Target"
+    id: co2_calibration_target
+    restore_value: true
+    initial_value: 420
+    min_value: 400
+    max_value: 1000
+    step: 1
+    unit_of_measurement: "ppm"
+    mode: box
+    entity_category: config
+    icon: mdi:molecule-co2
+    optimistic: true
+    update_interval: never
 
 binary_sensor:
   - platform: status
@@ -670,11 +684,15 @@ button:
     id: factory_reset_all
 
   - platform: template
-    name: "Calibrate SCD40 To 420ppm"
+    name: "Calibrate SCD40 To Target"
     id: set_SCD40_calibrate
     on_press:
+      - logger.log:
+          level: INFO
+          format: "Calibrating SCD40 to %u ppm"
+          args: ["(uint16_t) id(co2_calibration_target).state"]
       - scd4x.perform_forced_calibration:
-          value: 420
+          value: !lambda 'return (uint16_t) id(co2_calibration_target).state;'
           id: scd40
 
   - platform: template

@@ -6,9 +6,11 @@ in firmware on branch `feat/community-adoption`.
 
 ## CO₂ (SCD4x)
 
-- **Forced calibration:** Home Assistant button `Calibrate SCD40 To 420ppm`,
-  or API service `calibrate_co2_value` with a target ppm. Take the device
-  outdoors (or to known fresh air) for several minutes before calibrating.
+- **Forced calibration:** Set `CO2 Calibration Target` (default `420` ppm) to
+  your local outdoor CO₂ level (typically about 420–450 ppm), take the device
+  outdoors for 3+ minutes of stable readings, and press Home Assistant button
+  `Calibrate SCD40 To Target` (or call API service `calibrate_co2_value` with a
+  target ppm).
 - **Automatic self-calibration (ASC):** Switch `CO2 Auto Calibration`.
   The SCD4x forgets ASC across power loss. HALO uses stop → write ASC →
   start periodic measurement so the command is accepted while idle.
