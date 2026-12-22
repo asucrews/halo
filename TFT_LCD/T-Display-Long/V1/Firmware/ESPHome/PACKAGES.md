@@ -186,8 +186,11 @@ package already needs it).
 **Night Mode** select: *Off*, *Sunset to Sunrise* (HA's `sun.sun`), or *Fixed
 Hours* (**Night Start Hour** to **Night End Hour**). At night the backlight is
 capped at **Night Backlight Level** and the LED ring at **Night Ring
-Brightness**; levels are restored in the morning unless you changed them
-during the night. **Night Mode Active** shows the current state.
+Brightness**; saved levels survive a reboot and are restored in the morning
+unless you changed them during the night. After a reboot, night mode waits for
+a valid sun state or synced time and keeps the restored levels until then. The
+display backlight also keeps its last on/off state across reboots
+(`RESTORE_DEFAULT_ON`). **Night Mode Active** shows the current state.
 
 ## LED ring air quality (`air_ring.yaml`)
 

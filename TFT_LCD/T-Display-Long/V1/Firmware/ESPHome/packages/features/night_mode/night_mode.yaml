@@ -9,20 +9,21 @@
 # Only ever dims: a backlight or ring already below the night level is left
 # alone. At morning, a level night mode set is restored; a change you made
 # during the night wins.
+# Waits for sun state / synced time after reboot and keeps restored levels until then.
 
 globals:
   - id: night_active
     type: bool
-    restore_value: no
+    restore_value: yes
     initial_value: "false"
   # Levels to restore in the morning (-1 = nothing saved).
   - id: night_saved_backlight
     type: float
-    restore_value: no
+    restore_value: yes
     initial_value: "-1"
   - id: night_saved_ring
     type: float
-    restore_value: no
+    restore_value: yes
     initial_value: "-1"
 
 text_sensor:
@@ -111,10 +112,18 @@ script:
     mode: restart
     then:
       - lambda: |-
+          // 0 = valid, 1 = waiting for sun state, 2 = waiting for time sync
+          static int last_wait_state = 0;
           auto mode = id(night_mode_select).current_option();
           bool night = false;
+          int wait_state = 0;
           if (mode == "Sunset to Sunrise") {
-            night = id(night_sun_state).state == "below_horizon";
+            const auto &sun = id(night_sun_state).state;
+            if (sun == "above_horizon" || sun == "below_horizon") {
+              night = (sun == "below_horizon");
+            } else {
+              wait_state = 1;
+            }
           } else if (mode == "Fixed Hours") {
             auto now = id(ha_time).now();
             if (now.is_valid()) {
@@ -122,8 +131,20 @@ script:
               int end = (int) id(night_end_hour).state;
               int h = now.hour;
               night = start <= end ? (h >= start && h < end) : (h >= start || h < end);
+            } else {
+              wait_state = 2;
             }
           }
+
+          if (wait_state != 0) {
+            if (wait_state != last_wait_state) {
+              ESP_LOGD("night", "Waiting for %s; keeping current state",
+                       wait_state == 1 ? "sun state" : "time sync");
+              last_wait_state = wait_state;
+            }
+            return;
+          }
+          last_wait_state = 0;
 
           const float bl_night = id(night_backlight_level).state / 100.0f;
           const float ring_night = id(night_ring_level).state / 100.0f;
